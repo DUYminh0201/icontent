@@ -1,0 +1,44 @@
+# Python & venv
+.venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+
+# Secrets & local config
+keys.json
+config.yaml
+config.yaml.bak
+cookies/
+.env
+*.pem
+*.key
+
+# Local workspace, models, outputs, runtime, installers
+ai/
+runtime/
+workspace/
+output/
+dist/
+extracted_src/
+installer/
+outline/
+assets/voices/
+*.exe
+*.dat
+*.onnx
+*.mp4
+*.mkv
+*.wav
+*.mp3
+*.zip
+
+# OS & editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+
+# Keep bundled voice sample assets
+!icontent/data/
+!icontent/data/**
