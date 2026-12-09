@@ -1,6 +1,6 @@
 /* Các ô tùy chọn: định nghĩa tại FIELDS, dùng chung cho Tạo video, Studio (panel bên phải) và Cài đặt. */
 import {
-  S, assToHex, clone, deepMerge, diff, effEngine, el, fillVoiceSelect, getPath, hexToAss, icon, mineFits, previewVoice, same, setPath,
+  S, assToHex, attachHoverTip, clone, deepMerge, diff, effEngine, el, fillVoiceSelect, getPath, hexToAss, icon, mineFits, previewVoice, same, setPath,
   toast, uploadFile, voiceHooks, voiceList,
 } from './core.js';
 import { myVoiceButton } from './myvoices.js';
@@ -49,7 +49,7 @@ export const FIELDS = {
     // nút sáng là bộ đọc thật sự dùng: thị trường nước ngoài mà để VieNeu thì iContent tự dùng bộ khác
     effective: (v) => effE(v),
     optDisabled: (id, v) => (id === 'vieneu' && lang(v) !== 'vi') || (id === 'vox' && !S.voices.vox_ready),
-    hint: 'VieNeu đọc tiếng Việt trên máy (hỗ trợ clone theo từng nhân vật); Gemini TTS dùng Gemini API key để đọc biểu cảm, đúng tone câu thoại.',
+    tip: 'VieNeu đọc tiếng Việt trên máy (hỗ trợ clone theo từng nhân vật); Gemini TTS dùng Gemini API key để đọc biểu cảm, đúng tone câu thoại.',
   },
   'tts.voice_mode': {
     label: 'Cách chọn giọng', type: 'select', fallback: 'auto', showIf: dubOn, options: [
@@ -155,6 +155,8 @@ export function buildControl(path, vals, base, fire) {
   const get = () => { const v = getPath(vals, path); return v === undefined || v === null ? def.fallback : v; };
   const row = el('div', { class: 'opt-row opt-' + def.type });
   const lab = el('div', { class: 'opt-label' }, def.label, el('span', { class: 'mod-dot', title: 'Khác cài đặt mặc định' }));
+  const tipText = def.tip || def.hint;
+  if (tipText) attachHoverTip(lab, tipText, 2000);
   const c = {
     def, row, sync() {}, refresh: null,
     mark() {
@@ -459,7 +461,7 @@ export function buildControl(path, vals, base, fire) {
       break;
     }
   }
-  if (def.hint) row.append(el('div', { class: 'opt-hint', text: def.hint }));
+  // Giải thích (hint/tip) được gắn vào tiêu đề lab để hiện sau 2s khi rê chuột, không chiếm chỗ trên giao diện
   return c;
 }
 

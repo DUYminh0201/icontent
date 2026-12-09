@@ -224,12 +224,54 @@ def transcribe_words(wav16k: str | Path, acfg) -> list[tuple]:
     return [(round(float(a), 3), round(float(b), 3), w, k) for a, b, w, k in words]
 
 
+def _join_text(a: str, b: str) -> str:
+    a, b = (a or "").strip(), (b or "").strip()
+    if not a:
+        return b
+    if not b:
+        return a
+    if _CJK.search(a[-1]) or _CJK.search(b[0]):
+        return a + b
+    return f"{a} {b}"
+
+
+def merge_fragments(segs: list[Segment], max_chars: int = 22, max_dur: float = 6.0, pause: float = 0.45) -> list[Segment]:
+    """Gộp các mảnh câu bị cắt ngang (không có dấu kết câu, nối sát nhau <= 0.25s, tổng độ dài vẫn gọn)."""
+    if len(segs) < 2:
+        return segs
+    max_gap = min(0.25, pause * 0.6)
+    out: list[Segment] = [segs[0]]
+    for b in segs[1:]:
+        a = out[-1]
+        a_tail = (a.text or "").strip()[-1:]
+        gap = b.start - a.end
+        merged_text = _join_text(a.text, b.text)
+        short_frag = len(a.text.strip()) <= 8 or len(b.text.strip()) <= 8 or a.dur < 1.0 or b.dur < 1.0
+        if (
+            (not a_tail or a_tail not in PUNCT_END)
+            and gap <= max_gap
+            and short_frag
+            and len(merged_text) <= max_chars
+            and (b.end - a.start) <= max_dur
+        ):
+            a.end = b.end
+            a.text = merged_text
+            if b.ocr and b.ocr != a.ocr:
+                a.ocr = _join_text(a.ocr, b.ocr) if a.ocr else b.ocr
+        else:
+            out.append(b)
+    for i, s in enumerate(out, 1):
+        s.id = i
+    return out
+
+
 def resegment(words: list[tuple], acfg) -> list[Segment]:
     """Gộp từ thành câu phụ đề.
 
     words: (start, end, text[, brk]) — brk 2 = hết đoạn Whisper, 1 = ranh giới cụm từ.
-    Ngắt khi: dấu kết câu, hết đoạn Whisper, im lặng >= pause_split. Khi vượt max_chars/max_duration
-    thì lùi về điểm ngắt mềm gần nhất (dấu phẩy, dấu cách, khoảng nghỉ ngắn) để không cắt ngang từ.
+    Ngắt khi: dấu kết câu, hết đoạn Whisper (trừ khi nối sát giữa câu), im lặng >= pause_split.
+    Khi vượt max_chars/max_duration thì lùi về điểm ngắt mềm gần nhất (dấu phẩy, dấu cách, khoảng nghỉ ngắn)
+    để không cắt ngang từ.
     """
     max_chars, max_dur, pause = int(acfg.max_chars), float(acfg.max_duration), float(acfg.pause_split)
     out: list[Segment] = []
@@ -251,7 +293,7 @@ def resegment(words: list[tuple], acfg) -> list[Segment]:
             out.append(Segment(id=len(out) + 1, start=round(seq[0][0], 3), end=round(seq[-1][1], 3), text=text))
 
     cur: list[tuple] = []
-    for w in ws:
+    for idx, w in enumerate(ws):
         if cur and w[0] - cur[-1][1] >= pause:
             emit(cur)
             cur = []
@@ -265,8 +307,20 @@ def resegment(words: list[tuple], acfg) -> list[Segment]:
                 cur = []
         cur.append(w)
         tail = w[2].strip()[-1:]
-        if (tail and tail in PUNCT_END) or w[3] >= 2:
+        nxt = ws[idx + 1] if idx + 1 < len(ws) else None
+        if tail and tail in PUNCT_END:
             emit(cur)
             cur = []
+        elif w[3] >= 2:
+            # Hết đoạn Whisper nhưng không có dấu kết câu và từ sau nối sát -> giữ liền thành 1 câu hoàn chỉnh
+            cont = (
+                nxt is not None
+                and nxt[0] - w[1] < min(0.25, pause * 0.6)
+                and length(cur) < max_chars * 0.75
+                and (nxt[1] - cur[0][0]) <= max_dur
+            )
+            if not cont:
+                emit(cur)
+                cur = []
     emit(cur)
-    return out
+    return merge_fragments(out, max_chars, max_dur, pause)

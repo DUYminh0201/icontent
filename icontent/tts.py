@@ -282,8 +282,12 @@ def build_dub(segs: list[Segment], job: Path, cfg, meta: dict, shorten_fn=None,
                 ln.mp3 = clips / f"{ln.seg.id:04d}_gm_{short_hash(spoken, ln.voice, style, gemini_model)}.wav"
                 jobs.append((spoken, ln.voice, style, ln.mp3))
             else:
-                sp_ref = str(clone_refs[ln.seg.speaker].resolve()) if clone_refs and ln.seg.speaker in clone_refs else ""
-                line_ref = sp_ref or ref
+                # Nếu câu/nhân vật đã được gán giọng cụ thể thì dùng giọng đó thay vì ép clone
+                if ln.seg.voice:
+                    line_ref = ""
+                else:
+                    sp_ref = str(clone_refs[ln.seg.speaker].resolve()) if clone_refs and ln.seg.speaker in clone_refs else ""
+                    line_ref = sp_ref or ref
                 ln.mp3 = clips / f"{ln.seg.id:04d}_vn_{short_hash(spoken, ln.voice, line_ref, str(use_codes))}.wav"
                 if line_ref:
                     ref_by_out[ln.mp3] = line_ref

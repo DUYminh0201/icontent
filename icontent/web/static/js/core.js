@@ -735,3 +735,32 @@ export function Tape() {
     },
   };
 }
+
+export function attachHoverTip(node, text, delay = 2000) {
+  if (!node || !text) return node;
+  node.classList.add('has-tip');
+  let timer = null;
+  let tipEl = null;
+  const hide = () => {
+    clearTimeout(timer);
+    timer = null;
+    if (tipEl) { tipEl.remove(); tipEl = null; }
+  };
+  const show = () => {
+    if (!node.isConnected) return;
+    hide();
+    tipEl = el('div', { class: 'hover-tip', role: 'tooltip', text });
+    document.body.append(tipEl);
+    const r = node.getBoundingClientRect();
+    const tw = tipEl.offsetWidth || 260;
+    const th = tipEl.offsetHeight || 60;
+    const left = Math.max(8, Math.min(r.left, window.innerWidth - tw - 12));
+    const top = r.bottom + th + 12 <= window.innerHeight ? r.bottom + 8 : Math.max(8, r.top - th - 8);
+    tipEl.style.left = left + 'px';
+    tipEl.style.top = top + 'px';
+  };
+  node.addEventListener('mouseenter', () => { clearTimeout(timer); timer = setTimeout(show, delay); });
+  node.addEventListener('mouseleave', hide);
+  node.addEventListener('mousedown', hide);
+  return node;
+}

@@ -46,6 +46,47 @@ SCHEMA = {
 }
 
 
+def _recover_items_lenient(sub: str) -> list[dict]:
+    """Khôi phục từng object trong mảng items khi JSON bị lỗi cú pháp ở một vài câu (ví dụ quên escape dấu ").
+    Thử json.loads từng object trước để giữ nguyên 100% các trường id/text/tone/delivery; chỉ dùng regex tách trường
+    cho object bị hỏng, tuyệt đối không nuốt "tone"/"delivery" vào trong "text"."""
+    items: list[dict] = []
+    for m in re.finditer(r"\{[^{}]*\}", sub, flags=re.S):
+        blk = m.group(0)
+        if '"id"' not in blk and '"text"' not in blk:
+            continue
+        try:
+            obj = json.loads(re.sub(r",\s*}", "}", blk))
+            if isinstance(obj, dict) and ("id" in obj or "text" in obj):
+                items.append(obj)
+                continue
+        except json.JSONDecodeError:
+            pass
+        id_m = re.search(r'"(?:id|ID|Id|line_id|index)"\s*:\s*(\d+)', blk)
+        if not id_m:
+            continue
+        # Bắt "text": "..." dừng ngay trước khóa JSON kế tiếp ("tone" / "delivery" / "id") hoặc dấu }
+        txt_m = re.search(
+            r'"(?:text|translation|trans|output)"\s*:\s*"(.*?)"\s*(?=,\s*"(?:tone|delivery|id|ID|Id|line_id|index)"\s*:|\})',
+            blk,
+            flags=re.S,
+        )
+        if not txt_m:
+            continue
+        obj = {
+            "id": int(id_m.group(1)),
+            "text": txt_m.group(1).replace('\\"', '"').replace("\\n", "\n"),
+        }
+        tone_m = re.search(r'"tone"\s*:\s*"([^"]*)"', blk)
+        if tone_m:
+            obj["tone"] = tone_m.group(1)
+        deliv_m = re.search(r'"delivery"\s*:\s*"([^"]*)"', blk)
+        if deliv_m:
+            obj["delivery"] = deliv_m.group(1)
+        items.append(obj)
+    return items
+
+
 def _parse_json_lenient(txt: str) -> dict:
     """Đọc JSON từ phản hồi AI, chịu được markdown fence, chữ thừa đầu/cuối, dấu phẩy dư hoặc dấu ngoặc kép chưa escape."""
     s = (txt or "").strip()
@@ -64,18 +105,30 @@ def _parse_json_lenient(txt: str) -> dict:
                 return json.loads(cand)
             except json.JSONDecodeError:
                 pass
-        # Khôi phục từng cặp {"id": ..., "text": "..."} khi AI quên escape dấu " bên trong câu dịch
-        pairs = re.findall(
-            r'\{\s*"id"\s*:\s*(\d+)\s*,\s*"text"\s*:\s*"(.*?)"\s*\}',
-            sub,
-            flags=re.S,
-        )
-        if pairs:
-            return {"items": [{"id": int(k), "text": v.replace('\\"', '"').replace("\\n", "\n")} for k, v in pairs]}
+        recovered = _recover_items_lenient(sub)
+        if recovered:
+            return {"items": recovered}
     return json.loads(s)
 
 
 _VALID_TONES = {"", "excited", "angry", "surprised", "sad", "whisper", "sarcastic", "serious", "funny", "urgent"}
+_LEAKED_META_RE = re.compile(r'"\s*,\s*"(tone|delivery)"\s*:\s*"?([^"{}]*)"?\s*$', flags=re.I)
+
+
+def _clean_text_and_meta(text: str, tone: str, delivery: str) -> tuple[str, str, str]:
+    """Lọc sạch mảnh JSON bị lọt vào cuối câu dịch (ví dụ: ...","tone":"angry)."""
+    t = str(text or "").strip()
+    while True:
+        m = _LEAKED_META_RE.search(t)
+        if not m:
+            break
+        k, v = m.group(1).lower(), m.group(2).strip().strip('"')
+        if k == "tone" and not tone and v.lower() in _VALID_TONES:
+            tone = v.lower()
+        elif k == "delivery" and not delivery:
+            delivery = v[:120]
+        t = t[:m.start()].strip()
+    return t, tone, delivery
 
 
 def parse_items_rich(data, ids: list[int] | None = None) -> dict[int, dict]:
@@ -105,7 +158,8 @@ def parse_items_rich(data, ids: list[int] | None = None) -> dict[int, dict]:
         except (TypeError, ValueError):
             continue
         if text is not None:
-            out[i] = {"text": str(text).strip(), "tone": tone, "delivery": delivery}
+            clean_t, tone, delivery = _clean_text_and_meta(text, tone, delivery)
+            out[i] = {"text": clean_t, "tone": tone, "delivery": delivery}
     return out
 
 
@@ -185,6 +239,10 @@ def build_system_prompt(tcfg, context: dict | None = None) -> str:
         "neighbouring line, or contain OCR mistakes. Translate what is spoken in this line ('zh'), using 'screen' "
         "to correct recognition errors.",
         "Keep forms of address and pronouns consistent for the same speakers across the whole video.",
+        "Read neighboring lines together as connected dialogue: when a single sentence is split across two consecutive lines, "
+        "translate it as one natural, continuous sentence divided cleanly at a natural clause boundary (do not repeat the subject "
+        "on the continuation line or translate fragments out of context).",
+        "Never include unescaped double quotes inside JSON string values (use single quotes or Vietnamese guillemets/parentheses if needed).",
     ]
     if tcfg.target_lang == "vi":
         rules += [
@@ -737,6 +795,18 @@ def _item(s: Segment, **kw) -> dict:
 ANALYZE_BUDGET = 75      # giây. Thường mất 5-15 giây; quá hạn thì dịch luôn, không có bảng xưng hô
 
 
+def _tr_label(tc) -> str:
+    if tc.provider == "openai":
+        u = str(tc.get("base_url") or "")
+        if any(h in u for h in ("localhost", "127.0.0.1", "0.0.0.0")):
+            return f"Ollama · {tc.get('model') or 'local'}"
+        if "generativelanguage" in u:
+            return "Gemini"
+        if "deepseek" in u:
+            return "DeepSeek"
+    return str(tc.provider)
+
+
 def analyze_video(segs: list[Segment], cfg, meta: dict) -> dict | None:
     """Đọc toàn bộ lời thoại một lượt: tóm tắt, người nói, xưng hô, bảng tên riêng, bộ tiêu đề/caption/hashtag."""
     tc = cfg.translate
@@ -748,7 +818,7 @@ def analyze_video(segs: list[Segment], cfg, meta: dict) -> dict | None:
     user = (f"Video title: {meta.get('title', '')}\n"
             + (f"Description: {meta.get('description', '')[:500]}\n" if meta.get("description") else "")
             + f"Duration: {meta.get('duration', 0):.0f}s\n\nTranscript:\n" + json.dumps(lines, ensure_ascii=False))
-    log("analyze", f"Phân tích nội dung + xưng hô ({tc.provider}) ...")
+    log("analyze", f"Phân tích nội dung + xưng hô ({_tr_label(tc)}) ...")
     tr.deadline = time.time() + ANALYZE_BUDGET      # bước phụ: AI quá tải thì bỏ qua sau ít phút, không bắt khách chờ
     data = tr.json_call(ANALYZE_SYSTEM.format(lang=lang), user, ANALYZE_SCHEMA, max_tokens=8000)
     log("analyze", f"{data.get('genre', '')}: {data.get('summary', '')[:120]}")
@@ -771,7 +841,7 @@ def translate_segments(segs: list[Segment], cfg, meta: dict, only: set[int] | No
         items = [_item(segs[i], max_len=max_len_for(slot_of(segs, i, total), cfg)) for i in idxs]
         first = idxs[0]
         prev = [f"{p.text} => {p.trans}" for p in segs[max(0, first - 4):first] if p.trans]
-        log("translate", f"Dịch câu {b + 1}-{b + len(idxs)} / {len(todo)} ({cfg.translate.provider})")
+        log("translate", f"Dịch câu {b + 1}-{b + len(idxs)} / {len(todo)} ({_tr_label(cfg.translate)})")
         progress("translate", b / max(1, len(todo)))
         check_cancel()
         res = _call_checked_rich(tr, items, title, prev)

@@ -9,7 +9,7 @@ from __future__ import annotations
 import re
 from difflib import SequenceMatcher
 
-from .asr import resegment
+from .asr import merge_fragments, resegment
 from .models import Segment
 
 
@@ -95,6 +95,7 @@ def fuse(words: list[tuple], events: list[dict], acfg) -> list[Segment]:
             continue
         out.append(Segment(id=0, start=round(ws[0][0], 3), end=round(ws[-1][1], 3), text=text, ocr=screen))
     out.sort(key=lambda s: s.start)
+    out = merge_fragments(out, int(acfg.max_chars), float(acfg.max_duration), float(acfg.pause_split))
     for i, s in enumerate(out, 1):
         s.id = i
     return out

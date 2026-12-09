@@ -747,6 +747,57 @@ def create_app(config_path: str | None = None) -> FastAPI:
         st._cache.pop("status", None)
         return {"keys": key_status(), "summary": summary}
 
+    @app.get("/api/ollama/status")
+    def ollama_status():
+        """Kiểm tra Ollama có đang chạy, model nào đã tải/đang nạp GPU, và cấu hình hiện tại có đang dùng Ollama không."""
+        import urllib.request
+        from ..keys import _is_local
+
+        tc = st.cfg().translate
+        base_url = str(tc.get("base_url") or "")
+        configured_model = str(tc.get("model") or "").strip()
+        active_in_config = tc.provider == "openai" and _is_local(base_url)
+
+        host = "http://127.0.0.1:11434"
+        if active_in_config and "://" in base_url:
+            parts = base_url.split("/v1")[0].rstrip("/")
+            if parts:
+                host = parts.replace("localhost", "127.0.0.1")
+
+        running = False
+        installed: list[str] = []
+        loaded: list[str] = []
+        try:
+            with urllib.request.urlopen(f"{host}/api/tags", timeout=1.5) as r:  # noqa: S310 — localhost cố định
+                data = json.loads(r.read().decode("utf-8"))
+                installed = [str(m.get("name") or m.get("model") or "") for m in (data.get("models") or []) if m.get("name") or m.get("model")]
+                running = True
+        except Exception:
+            running = False
+
+        if running:
+            try:
+                with urllib.request.urlopen(f"{host}/api/ps", timeout=1.5) as r:  # noqa: S310 — localhost cố định
+                    ps_data = json.loads(r.read().decode("utf-8"))
+                    loaded = [str(m.get("name") or m.get("model") or "") for m in (ps_data.get("models") or []) if m.get("name") or m.get("model")]
+            except Exception:
+                loaded = []
+
+        def _match_model(name: str, pool: list[str]) -> bool:
+            if not name:
+                return False
+            return any(m == name or m == f"{name}:latest" or m.split(":")[0] == name for m in pool)
+
+        return {
+            "running": running,
+            "active_in_config": active_in_config,
+            "configured_model": configured_model,
+            "installed_models": installed,
+            "loaded_models": loaded,
+            "model_installed": _match_model(configured_model, installed),
+            "model_loaded": _match_model(configured_model, loaded),
+        }
+
     @app.post("/api/keys/test")
     def test_key(body: dict = Body(default={})):
         """Dịch thử 1 câu ngắn bằng cấu hình đang nhập (chưa cần lưu)."""
@@ -1763,18 +1814,36 @@ def create_app(config_path: str | None = None) -> FastAPI:
 
     @app.put("/api/jobs/{jid}/speakers")
     def put_speakers(jid: str, body: dict = Body(...)):
-        """Đổi tên, đổi giọng từng người nói."""
+        """Đổi tên, đổi giọng từng nhân vật và đồng bộ giọng sang toàn bộ câu thoại của nhân vật đó."""
         from .. import speakers
         p = st.job_dir(jid)
         info = speakers.load(p) or {"speakers": []}
         incoming = {str(x.get("id")): x for x in body.get("speakers") or [] if isinstance(x, dict)}
+        changed_voices: dict[str, str] = {}
         for sp in info["speakers"]:
             x = incoming.get(sp["id"])
             if x:
                 sp["name"] = str(x.get("name") or sp["name"]).strip()[:40] or sp["name"]
-                sp["voice"] = str(x.get("voice") or "")
+                new_voice = str(x.get("voice") or "")
+                if new_voice != str(sp.get("voice") or "") or body.get("force_sync"):
+                    changed_voices[sp["id"]] = new_voice
+                sp["voice"] = new_voice
         speakers.save(p, info)
-        return info
+        updated_lines = 0
+        segs_out = None
+        if body.get("apply_to_lines", True) and changed_voices and (p / "segments.json").exists():
+            segs = load_segments(p / "segments.json")
+            for s in segs:
+                if s.speaker in changed_voices:
+                    s.voice = changed_voices[s.speaker]
+                    updated_lines += 1
+            save_segments(p / "segments.json", segs)
+            segs_out = [asdict(s) for s in segs]
+        res = dict(info)
+        res["updated_lines"] = updated_lines
+        if segs_out is not None:
+            res["segments"] = segs_out
+        return res
 
     @app.put("/api/jobs/{jid}/options")
     def put_options(jid: str, body: dict = Body(...)):

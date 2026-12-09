@@ -140,11 +140,12 @@ def _clean_band(job: Path, cfg, meta: dict, box: list[float] | None, reuse_exist
 def _ensure_translator(cfg):
     """Chưa dùng được nhà cung cấp đã chọn -> ưu tiên AI khác đã có key (Gemini / DeepSeek),
     rồi tới dịch offline trên máy, không có thì Google miễn phí. Luôn báo rõ đang dùng gì."""
-    from .keys import POOL, translator_ready
+    from .keys import POOL, _is_local, translator_ready
     from .offline import ready
 
     tc = cfg.translate
-    cur_kname = tc.get("api_key_env") or ("ANTHROPIC_API_KEY" if tc.provider == "claude" else "OPENAI_API_KEY" if tc.provider == "openai" else "")
+    is_local_openai = tc.provider == "openai" and _is_local(tc.get("base_url") or "")
+    cur_kname = "" if is_local_openai else (tc.get("api_key_env") or ("ANTHROPIC_API_KEY" if tc.provider == "claude" else "OPENAI_API_KEY" if tc.provider == "openai" else ""))
     if translator_ready(tc) and (not cur_kname or POOL.has_usable_key(cur_kname)):
         return cfg
     why = "Chưa bật được dịch offline" if tc.provider == "offline" else f"Chưa có API key khả dụng cho {tc.provider}"
@@ -172,6 +173,8 @@ PROVIDER_NAMES = {"claude": "Claude", "offline": "dịch offline", "google": "Go
 def provider_name(tc) -> str:
     if tc.provider == "openai":
         u = str(tc.get("base_url") or "")
+        if any(h in u for h in ("localhost", "127.0.0.1", "0.0.0.0")):
+            return f"Ollama ({tc.get('model') or 'local'})"
         return "Gemini" if "generativelanguage" in u else "DeepSeek" if "deepseek" in u else "AI tương thích OpenAI"
     return PROVIDER_NAMES.get(tc.provider, tc.provider)
 
@@ -495,11 +498,13 @@ def run_job(src: str, cfg, from_stage: str | None = None, overrides: dict | None
             except Exception as e:  # không chặn cả video vì bước phụ
                 log("analyze", f"Bỏ qua phân tích: {e}")
         old_trans = None
-        retranslate_all = bool((overrides or {}).get("retranslate_all"))
+        retranslate_all = ("translate" in force) or bool((overrides or {}).get("retranslate_all"))
         if retranslate_all:
-            old_trans = {s.id: s.trans for s in segs}     # dịch lại lỗi thì trả nguyên bản cũ, kể cả câu đã sửa tay
+            old_trans = {s.id: (s.trans, s.tone, s.delivery) for s in segs}     # dịch lại lỗi thì trả nguyên bản cũ, kể cả câu đã sửa tay
             for s in segs:
                 s.trans = ""
+                s.tone = ""
+                s.delivery = ""
         missing = [s for s in segs if not s.trans.strip()]
         if missing:
             stage("translate")
@@ -510,13 +515,15 @@ def run_job(src: str, cfg, from_stage: str | None = None, overrides: dict | None
             except Cancelled:
                 if old_trans is not None:
                     for s in segs:
-                        s.trans = old_trans.get(s.id, s.trans)
+                        if s.id in old_trans:
+                            s.trans, s.tone, s.delivery = old_trans[s.id]
                     save_segments(seg_path, segs)
                 raise
             except Exception as e:
                 if old_trans is not None:
                     for s in segs:
-                        s.trans = old_trans.get(s.id, s.trans)
+                        if s.id in old_trans:
+                            s.trans, s.tone, s.delivery = old_trans[s.id]
                 # lần đầu dịch: giữ phần đã dịch để lần sau chỉ dịch tiếp các câu còn thiếu
                 save_segments(seg_path, segs)
                 if isinstance(e, TranslateFailed):
@@ -559,6 +566,11 @@ def run_job(src: str, cfg, from_stage: str | None = None, overrides: dict | None
             from .voice import pick_clone_ref, pick_speaker_clone_refs
             clone_refs = pick_speaker_clone_refs(job, segs, voice_src) or None
             clone_ref = pick_clone_ref(job, segs, voice_src)
+        if mode != "auto" and (job / "speakers.json").exists():
+            from . import speakers
+            manual_vmap = {p["id"]: p["voice"] for p in (speakers.load(job) or {}).get("speakers", []) if p.get("voice")}
+            if manual_vmap:
+                cfg = with_overrides(cfg, {"tts": {"speaker_voices": manual_vmap}})
         dub = job / "dub.wav"
         key_file = job / "dub.key"
         key = _dub_key(segs, cfg, clone_ref, clone_refs)

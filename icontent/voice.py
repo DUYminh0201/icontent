@@ -207,7 +207,7 @@ def voice_for(seg: Segment, cfg) -> str:
     lang = cfg.translate.target_lang
     if seg.voice and _fits_engine(seg.voice, eng, lang):
         return seg.voice
-    if t.voice_mode == "auto" and seg.speaker:
+    if seg.speaker:
         v = (t.get("speaker_voices") or {}).get(seg.speaker)
         if v and _fits_engine(v, eng, lang):
             return v

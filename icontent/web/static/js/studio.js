@@ -54,7 +54,7 @@ export async function viewStudio(main, alive, id) {
   main.replaceChildren();
 
   const st = {
-    id, job, segs: [], rows: [], snap: new Map(), watchQid: null,
+    id, job, segs: [], rows: [], snap: new Map(), watchQid: null, speakerFilter: '',
     handled: new Set(S.queue.filter((i) => !['queued', 'running'].includes(i.state)).map((i) => i.qid)),
     dirty: 0, userScrollAt: 0, activeIdx: -1, discard: false, runActive: false, history: [], future: [], lastHist: '',
     vals: deepMerge(clone(S.config) || {}, job.options || {}),
@@ -454,9 +454,11 @@ export async function viewStudio(main, alive, id) {
   function applyFilter() {
     const q = findInp.value.trim().toLowerCase();
     const bad = onlyBad.classList.contains('active');
+    const spk = st.speakerFilter || '';
     for (const r of st.rows) {
       const match = !q || (r.s.text || '').toLowerCase().includes(q) || (r.s.trans || '').toLowerCase().includes(q);
-      r.root.hidden = !match || (bad && !r.root.classList.contains('bad'));
+      const spkOk = !spk || r.s.speaker === spk;
+      r.root.hidden = !match || !spkOk || (bad && !r.root.classList.contains('bad'));
     }
   }
   function replaceAll() {
@@ -858,6 +860,32 @@ export async function viewStudio(main, alive, id) {
     markStale: () => { st.job.stale = true; paintUpdate(); },
     focusLine: (i) => focusLine(i, true),
     refreshQa: () => refreshQa(),
+    onSpeakerVoiceChanged: (spId, voice) => {
+      const byId = new Map((st.job.segments || []).map((x) => [x.id, x]));
+      for (const r of st.rows) {
+        if (r.s.speaker === spId) {
+          r.s.voice = voice || '';
+          const orig = byId.get(r.s.id);
+          if (orig) orig.voice = voice || '';
+          st.snap.set(r.s.id, snapOf(r.s));
+          r.root.classList.remove('dirty');
+          if (r.refreshVoices) r.refreshVoices();
+        }
+      }
+      updateStats();
+    },
+    onFilterSpeaker: (spId) => {
+      st.speakerFilter = st.speakerFilter === spId ? '' : spId;
+      applyFilter();
+    },
+    onPlaySpeakerSample: (spId) => {
+      const cands = st.rows.filter((r) => r.s.speaker === spId);
+      if (!cands.length) { toast('Nhân vật này chưa có câu thoại nào', 'info'); return; }
+      const best = cands.reduce((a, b) => ((b.s.end - b.s.start) > (a.s.end - a.s.start) ? b : a), cands[0]);
+      if (player.mode !== 'source') player.setMode('source');
+      focusLine(best.i, true);
+      player.playRange(best.s.start, best.s.end);
+    },
     onOptionChange: () => { st.job.stale = true; paintUpdate(); refreshQa(); st.rows.forEach((r) => r.refreshVoices()); player.refreshSub(); },
   });
 

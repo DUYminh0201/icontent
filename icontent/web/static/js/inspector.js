@@ -1,6 +1,6 @@
 /* Bảng thuộc tính bên phải Studio: Phụ đề, Giọng, Hình ảnh, Âm thanh, Đăng bài, Kiểm tra. Đổi là lưu ngay vào options.json của video. */
 import {
-  S, api, busy, clamp, clone, confirmDialog, copyBtn, debounce, deepMerge, diff, effEngine, el, enc, fillVoiceSelect, fmtTime, genderOf, getPath, icon, modalHead, openModal,
+  S, api, attachHoverTip, busy, clamp, clone, confirmDialog, copyBtn, debounce, deepMerge, diff, effEngine, el, enc, fillVoiceSelect, fmtTime, genderOf, getPath, icon, modalHead, openModal,
   pollSoon, previewVoice, put, reveal, setPath, speakerColor, toast, videoModal, voiceHooks, voiceLabel,
 } from './core.js';
 import { FieldList } from './options.js';
@@ -10,7 +10,7 @@ const TABS = [
   ['sound', 'Tiếng', 'wave'], ['publish', 'Đăng', 'send'], ['qa', 'Kiểm tra', 'shield'],
 ];
 
-export function Inspector({ st, id, meta, getBox, hasFile, player, retranslate, startExport, focusLine, onOptionChange, refreshQa, reloadJob, markStale, save, editing }) {
+export function Inspector({ st, id, meta, getBox, hasFile, player, retranslate, startExport, focusLine, onOptionChange, refreshQa, reloadJob, markStale, save, editing, onSpeakerVoiceChanged, onFilterSpeaker, onPlaySpeakerSample }) {
   const body = el('div', { class: 'insp-body' });
   const tabBtns = {};
   const tabRow = el('div', { class: 'insp-tabs', role: 'tablist' }, TABS.map(([k, label, ic]) => {
@@ -143,8 +143,9 @@ export function Inspector({ st, id, meta, getBox, hasFile, player, retranslate, 
         }),
       }, icon('wand'), 'Tự cắt khoảng lặng');
       put(cutBox,
-        el('div', { class: 'block-head' }, el('h4', { text: 'Cắt đoạn' }), list.length ? el('button', { class: 'btn btn-xs btn-ghost', onclick: () => { editing.setCuts([]); } }, icon('undo'), 'Khôi phục hết') : null),
-        el('p', { class: 'muted small', text: 'Kéo trên sóng âm ở timeline để chọn đoạn, rồi bấm Cắt đoạn hoặc phím Delete. Video gốc không bị đụng tới, khôi phục lúc nào cũng được.' }),
+        el('div', { class: 'block-head' },
+          attachHoverTip(el('h4', { text: 'Cắt đoạn' }), 'Kéo trên sóng âm ở timeline để chọn đoạn, rồi bấm Cắt đoạn hoặc phím Delete. Video gốc không bị đụng tới, khôi phục lúc nào cũng được.', 2000),
+          list.length ? el('button', { class: 'btn btn-xs btn-ghost', onclick: () => { editing.setCuts([]); } }, icon('undo'), 'Khôi phục hết') : null),
         el('div', { class: 'ed-stats' },
           el('div', { class: 'cast-row' }, el('span', { class: 'cast-n mono', text: fmtTime(Math.max(0, dur - removed), 0) }), el('span', { class: 'muted small', text: 'độ dài sau khi cắt' })),
           el('div', { class: 'cast-row' }, el('span', { class: 'cast-n mono', text: String(list.length) }), el('span', { class: 'muted small', text: 'đoạn đã cắt' }))),
@@ -242,8 +243,9 @@ export function Inspector({ st, id, meta, getBox, hasFile, player, retranslate, 
       const list = editing.overlays();
       const imgBtn = el('button', { class: 'btn btn-xs', onclick: () => busy(imgBtn, () => addImage(imgBtn)) }, icon('image'), 'Thêm ảnh');
       put(ovBox,
-        el('div', { class: 'block-head' }, el('h4', { text: 'Chữ và ảnh' }), el('div', { class: 'btn-row ed-tight' }, el('button', { class: 'btn btn-xs', onclick: () => addText() }, icon('type'), 'Thêm chữ'), imgBtn)),
-        el('p', { class: 'muted small', text: 'Tiêu đề mở đầu, lời kêu gọi, logo, sticker. Kéo trực tiếp trên video ở chế độ Xem trước, kéo khối trên timeline để đổi thời gian.' }),
+        el('div', { class: 'block-head' },
+          attachHoverTip(el('h4', { text: 'Chữ và ảnh' }), 'Tiêu đề mở đầu, lời kêu gọi, logo, sticker. Kéo trực tiếp trên video ở chế độ Xem trước, kéo khối trên timeline để đổi thời gian.', 2000),
+          el('div', { class: 'btn-row ed-tight' }, el('button', { class: 'btn btn-xs', onclick: () => addText() }, icon('type'), 'Thêm chữ'), imgBtn)),
         list.map((o, i) => [
           el('button', { type: 'button', class: 'ed-ov' + (i === st.ovSel ? ' active' : ''), onclick: () => { editing.pickOverlay(i === st.ovSel ? -1 : i); if (i !== st.ovSel) return; editing.seek(o.start + 0.05); } },
             icon(o.type === 'image' ? 'image' : 'type'), el('span', { class: 'ed-ov-name', text: o.type === 'image' ? String(o.path || '').split(/[\\/]/).pop() : o.text }), el('span', { class: 'dim small mono', text: `${fmtTime(o.start)} → ${fmtTime(o.end)}` })),
@@ -281,8 +283,9 @@ export function Inspector({ st, id, meta, getBox, hasFile, player, retranslate, 
             el('button', { class: 'btn btn-xs btn-ghost', onclick: () => editing.selectRange(x.start, x.end) }, icon('crop'), 'Chọn'),
             el('button', { class: 'btn btn-xs btn-ghost', disabled: st.runActive, onclick: () => busy(null, () => editing.exportClips([[x.start, x.end]], hl.profile)) }, icon('export'), 'Xuất')))));
       put(hlBox,
-        el('div', { class: 'block-head' }, el('h4', { text: 'Gợi ý đoạn hay' }), findBtn),
-        el('p', { class: 'muted small', text: 'Máy chấm theo thứ đo được: độ to của giọng, mật độ lời, nhịp chuyển cảnh, câu mở đầu, và luôn cắt đúng ranh giới câu. Đây không phải AI hiểu nội dung, nên hãy nghe lại trước khi đăng.' }),
+        el('div', { class: 'block-head' },
+          attachHoverTip(el('h4', { text: 'Gợi ý đoạn hay' }), 'Máy chấm theo thứ đo được: độ to của giọng, mật độ lời, nhịp chuyển cảnh, câu mở đầu, và luôn cắt đúng ranh giới câu. Đây không phải AI hiểu nội dung, nên hãy nghe lại trước khi đăng.', 2000),
+          findBtn),
         el('div', { class: 'hl-opts' }, hlRange, hlProfile),
         rows.length ? el('div', { class: 'hl-list' }, rows) : null,
         rows.length > 1 ? el('button', { class: 'btn btn-sm hl-all', disabled: st.runActive, onclick: () => busy(null, () => editing.exportClips(hl.items.map((x) => [x.start, x.end]), hl.profile)) }, icon('export'), `Xuất cả ${rows.length} đoạn`) : null);
@@ -303,59 +306,104 @@ export function Inspector({ st, id, meta, getBox, hasFile, player, retranslate, 
     const people = el('div', { class: 'block people' });
     const lang = () => getPath(st.vals, 'translate.target_lang') || 'vi';
     const engine = () => effEngine(getPath(st.vals, 'tts.engine') || 'vieneu', lang());      // VieNeu chỉ đọc tiếng Việt
-    const pushPeople = debounce(async () => {
+    async function savePeople({ applyToLines = false, changedSpeaker = null } = {}) {
       try {
-        await api('PUT', `/api/jobs/${enc(id)}/speakers`, { speakers: st.job.speakers.speakers });
+        const res = await api('PUT', `/api/jobs/${enc(id)}/speakers`, {
+          speakers: st.job.speakers.speakers,
+          apply_to_lines: applyToLines,
+          force_sync: applyToLines,
+        });
         markStale();
+        if (applyToLines && changedSpeaker && onSpeakerVoiceChanged) {
+          onSpeakerVoiceChanged(changedSpeaker.id, changedSpeaker.voice || '');
+          const n = res.updated_lines || st.segs.filter((s) => s.speaker === changedSpeaker.id).length;
+          toast(
+            changedSpeaker.voice
+              ? `Đã áp dụng giọng mới cho tất cả ${n} câu của "${changedSpeaker.name}". Bấm Cập nhật video để đọc lại.`
+              : `Đã đặt về giọng tự động cho ${n} câu của "${changedSpeaker.name}".`,
+            'success',
+            { timeout: 3000 },
+          );
+        }
       } catch (e) { toast('Không lưu được: ' + e.message, 'error'); }
-    }, 300);
+    }
+    const pushPeople = debounce(() => savePeople({ applyToLines: false }), 300);
     async function detectPeople(btn) {
       const had = (st.job.speakers && st.job.speakers.speakers) || [];
       if (had.length) {
-        const ok = await confirmDialog('Nghe lại toàn video?', 'Người nói của mọi câu sẽ được gán lại, các câu bạn đã đổi người bằng tay sẽ mất. Bản dịch giữ nguyên. Tên và giọng được giữ nếu vẫn nhận ra đúng người đó.', { okText: 'Nghe lại' });
+        const ok = await confirmDialog('Nhận diện lại nhân vật?', 'Nhân vật của mọi câu sẽ được gán lại theo giọng nói gốc (bản dịch giữ nguyên). Tên và giọng đã chọn sẽ được giữ nếu nhận ra đúng người đó.', { okText: 'Nhận diện lại' });
         if (!ok) return null;
       }
       if (st.dirty) await save(true);
       return busy(btn, async () => {
         const r = await api('POST', `/api/jobs/${enc(id)}/speakers/detect`);
         const n = r.speakers.speakers.length;
-        toast(n > 1 ? `Nghe ra ${n} người nói. Bấm Cập nhật video để mỗi người có giọng riêng.` : 'Video này chỉ có một người nói', n > 1 ? 'success' : 'info');
+        toast(n > 1 ? `Đã nhận diện ${n} nhân vật. Chọn giọng cho từng nhân vật bên dưới!` : 'Đã nhận diện 1 nhân vật trong video.', 'success');
         await reloadJob();
         markStale();
       });
     }
     function paintPeople() {
       const list = (st.job.speakers && st.job.speakers.speakers) || [];
-      const mode = getPath(st.vals, 'tts.voice_mode') || 'auto';
-      people.hidden = mode !== 'auto';
-      const detectBtn = el('button', { class: 'btn btn-xs', title: 'Nghe lại toàn video. Giữ nguyên bản dịch.', onclick: () => detectPeople(detectBtn) }, icon('refresh'), list.length ? 'Nghe lại' : 'Nhận diện');
-      const head = el('div', { class: 'people-head' }, el('h4', { text: 'Người nói' }), el('span', { class: 'grow' }), detectBtn);
+      people.hidden = false;
+      const detectBtn = el('button', {
+        class: 'btn btn-xs' + (list.length ? '' : ' btn-primary'),
+        title: 'Phân tích giọng nói gốc để tách từng nhân vật (giữ nguyên bản dịch)',
+        onclick: () => detectPeople(detectBtn),
+      }, icon('refresh'), list.length ? 'Nhận diện lại' : 'Nhận diện nhân vật');
+      const titleEl = attachHoverTip(
+        el('h4', { text: 'Nhân vật & Giọng đọc' }),
+        'Chọn giọng cho nhân vật sẽ tự động áp dụng cho toàn bộ câu thoại của nhân vật đó. Bấm số câu để lọc riêng nhân vật, bấm loa để nghe giọng gốc.',
+        2000,
+      );
+      const head = el('div', { class: 'people-head' }, titleEl, el('span', { class: 'grow' }), detectBtn);
       if (!list.length) {
-        put(people, head, el('p', { class: 'muted small', text: 'Video này chưa được nhận diện. Bấm Nhận diện để biết có mấy người nói, rồi cho mỗi người một giọng riêng.' }));
-        return;
-      }
-      if (list.length === 1) {
-        put(people, head, el('p', { class: 'muted small', text: 'Nghe ra một người nói trong cả video, nên chỉ cần một giọng lồng. Video một người đóng nhiều vai cũng sẽ như vậy.' }));
+        put(people, head, el('p', { class: 'muted small', text: 'Bấm "Nhận diện nhân vật" để tự động phân nhóm câu thoại theo từng giọng gốc, sau đó chọn giọng lồng cho từng nhân vật — toàn bộ câu của nhân vật đó sẽ tự động đổi theo.' }));
         return;
       }
       const rows = list.map((p) => {
-        const sel = el('select', { class: 'input input-xs', 'aria-label': `Giọng của ${p.name}`, onchange: () => { p.voice = sel.value; pushPeople(); } });
-        const auto = p.auto_voice ? `Tự chọn: ${voiceLabel(engine(), p.auto_voice, lang())}` : 'Tự chọn sau khi cập nhật';
+        const count = st.segs.filter((s) => s.speaker === p.id).length || p.lines || 0;
+        const sel = el('select', {
+          class: 'input input-xs', 'aria-label': `Giọng của ${p.name}`,
+          onchange: () => {
+            p.voice = sel.value;
+            savePeople({ applyToLines: true, changedSpeaker: p });
+          },
+        });
+        const auto = p.auto_voice ? `Tự chọn: ${voiceLabel(engine(), p.auto_voice, lang())}` : 'Tự chọn theo nhân vật';
         const fill = () => fillVoiceSelect(sel, engine(), { current: p.voice || '', defaultLabel: auto, lang: lang() });
         fill();
         voiceHooks.add(() => { if (!sel.isConnected) return false; fill(); return true; });
-        const hear = el('button', { class: 'btn btn-xs btn-icon btn-ghost', title: 'Nghe thử giọng này', 'aria-label': `Nghe thử giọng của ${p.name}`, onclick: () => previewVoice(engine(), p.voice || p.auto_voice || '', hear, lang()) }, icon('play'));
-        const name = el('input', { class: 'input input-xs people-name', value: p.name, spellcheck: 'false', 'aria-label': 'Tên người nói', onchange: () => { p.name = name.value.trim() || p.name; name.value = p.name; pushPeople(); document.querySelectorAll('.ln-spk option[value="' + p.id + '"]').forEach((o) => { o.textContent = p.name; }); } });
-        return el('div', { class: 'people-row' },
-          el('span', { class: 'people-dot', style: { background: speakerColor(p.id) } }), name,
-          el('span', { class: 'dim small people-meta', text: `${p.lines} câu · ${p.gender === 'female' ? 'nữ' : p.gender === 'male' ? 'nam' : '?'}` }),
+        const hear = el('button', { class: 'btn btn-xs btn-icon btn-ghost', title: 'Nghe thử giọng lồng đã chọn', 'aria-label': `Nghe thử giọng của ${p.name}`, onclick: () => previewVoice(engine(), p.voice || p.auto_voice || '', hear, lang()) }, icon('play'));
+        const origBtn = el('button', {
+          class: 'btn btn-xs btn-icon btn-ghost', title: 'Nghe 1 câu giọng gốc của nhân vật này', 'aria-label': `Nghe giọng gốc của ${p.name}`,
+          onclick: () => { if (onPlaySpeakerSample) onPlaySpeakerSample(p.id); },
+        }, icon('volume'));
+        const filtActive = st.speakerFilter === p.id;
+        const filtBtn = el('button', {
+          class: 'btn btn-xs btn-ghost people-filt' + (filtActive ? ' active' : ''),
+          title: filtActive ? 'Hiện tất cả câu' : `Chỉ hiện ${count} câu của ${p.name}`,
+          onclick: () => { if (onFilterSpeaker) { onFilterSpeaker(p.id); paintPeople(); } },
+        }, `${count} câu · ${p.gender === 'female' ? 'nữ' : p.gender === 'male' ? 'nam' : '?'}`);
+        const name = el('input', {
+          class: 'input input-xs people-name', value: p.name, spellcheck: 'false', 'aria-label': 'Tên nhân vật',
+          onchange: () => {
+            p.name = name.value.trim() || p.name;
+            name.value = p.name;
+            pushPeople();
+            document.querySelectorAll('.ln-spk option[value="' + p.id + '"]').forEach((o) => { o.textContent = p.name; });
+          },
+        });
+        return el('div', { class: 'people-row' + (filtActive ? ' filtered' : '') },
+          el('div', { class: 'people-top' },
+            el('span', { class: 'people-dot', style: { background: speakerColor(p.id) } }),
+            name, filtBtn, origBtn),
           el('div', { class: 'people-voice' }, sel, hear));
       });
-      put(people, head, ...rows, el('p', { class: 'dim small', text: 'Đổi giọng xong bấm Cập nhật video: chỉ các câu của người đó được đọc lại. Câu bị nhận nhầm người thì đổi ngay ở danh sách câu bên trái.' }));
+      put(people, head, ...rows);
     }
     const trans = el('div', { class: 'block' },
-      el('h4', { text: 'Bản dịch' }),
-      el('p', { class: 'muted small', text: 'Đổi văn phong hoặc nhà cung cấp AI rồi dịch lại cả video.' }),
+      attachHoverTip(el('h4', { text: 'Bản dịch' }), 'Đổi văn phong hoặc nhà cung cấp AI rồi dịch lại cả video.', 2000),
       FieldList(['translate.provider', 'translate.model', 'translate.style', 'translate.glossary'], st.vals, baseCfg(), changed).root,
       el('button', { class: 'btn btn-sm', onclick: () => retranslate() }, icon('globe'), 'Dịch lại toàn bộ'));
     function paint() {
@@ -753,8 +801,8 @@ export function Inspector({ st, id, meta, getBox, hasFile, player, retranslate, 
       })));
     }
     function paintCover() {
-      put(coverBox, el('h4', { text: 'Ảnh bìa' }),
-        el('p', { class: 'muted small', text: 'iContent chấm điểm khung hình (nét, đủ sáng, có người) rồi gợi ý các khung đẹp nhất. Sub gốc được xóa tự động.' }),
+      put(coverBox,
+        attachHoverTip(el('h4', { text: 'Ảnh bìa' }), 'iContent chấm điểm khung hình (nét, đủ sáng, có người) rồi gợi ý các khung đẹp nhất. Sub gốc được xóa tự động.', 2000),
         grid, el('div', { class: 'opt-row' }, el('div', { class: 'opt-label', text: 'Chữ trên ảnh' }), titleInp),
         el('div', { class: 'opt-row' }, el('div', { class: 'opt-label', text: 'Kiểu' }), styleSeg),
         el('div', { class: 'opt-row' }, el('div', { class: 'opt-label', text: 'Khung (chọn nhiều)' }), aspSeg),
@@ -835,7 +883,7 @@ export function Inspector({ st, id, meta, getBox, hasFile, player, retranslate, 
       if (!edited.length) return null;
       const size = (b) => (b >= 1e9 ? (b / 1e9).toFixed(1) + ' GB' : Math.max(1, Math.round(b / 1e6)) + ' MB').replace('.', ',');
       return el('div', { class: 'edited' },
-        el('h4', { text: 'Bản từ trình dựng' }),
+        attachHoverTip(el('h4', { text: 'Bản từ trình dựng' }), 'Tạo gói đăng bài sẽ kèm bản mới nhất (video_da_dung) nếu bản đó gửi về sau lần cập nhật video gần nhất. Điểm kiểm định trong gói là của bản chính.', 2000),
         edited.map((x, i) => {
           const qcBtn = el('button', {
             class: 'btn btn-xs btn-ghost', title: 'Đo màn hình đen, đứng hình, đoạn câm, độ to, vỡ tiếng, chữ Trung còn sót', onclick: () => busy(qcBtn, async () => {
@@ -851,8 +899,7 @@ export function Inspector({ st, id, meta, getBox, hasFile, player, retranslate, 
               el('button', { class: 'btn btn-xs btn-ghost', onclick: () => videoModal(`/api/jobs/${enc(id)}/edited/${enc(x.name)}?t=${Math.round(x.at)}`, x.name) }, icon('play'), 'Xem'),
               qcBtn,
               el('button', { class: 'btn btn-xs btn-icon btn-ghost', title: 'Mở thư mục', 'aria-label': 'Mở thư mục', onclick: () => api('POST', `/api/jobs/${enc(id)}/edited/${enc(x.name)}/reveal`) }, icon('folder'))));
-        }),
-        el('p', { class: 'dim small', text: 'Tạo gói đăng bài sẽ kèm bản mới nhất (video_da_dung) nếu bản đó gửi về sau lần cập nhật video gần nhất. Điểm kiểm định trong gói là của bản chính.' }));
+        }));
     }
     function paintExport() {
       const main = getPath(st.vals, 'edit.aspect') || 'keep';
@@ -867,8 +914,8 @@ export function Inspector({ st, id, meta, getBox, hasFile, player, retranslate, 
       if (main !== 'keep') renders.delete(`${main}|${mainFit}`);
       const dur = m.duration || 0;
       expBtn.replaceChildren(icon('export'), chosen.size ? `Xuất ${chosen.size} nền tảng` : 'Xuất video');
-      put(exportBox, el('h4', { text: 'Xuất theo nền tảng' }),
-        el('p', { class: 'muted small', text: `Luôn có bản chính (${mainLabel}). Chọn thêm nền tảng muốn đăng. Nền tảng cùng khung hình dùng chung một lần dựng, giọng lồng và bản xóa sub được dùng lại nên rất nhanh.` }),
+      put(exportBox,
+        attachHoverTip(el('h4', { text: 'Xuất theo nền tảng' }), `Luôn có bản chính (${mainLabel}). Chọn thêm nền tảng muốn đăng. Nền tảng cùng khung hình dùng chung một lần dựng, giọng lồng và bản xóa sub được dùng lại nên rất nhanh.`, 2000),
         el('div', { class: 'targets' }, profiles.map((p) => el('button', {
           type: 'button', class: 'target' + (chosen.has(p.id) ? ' active' : ''),
           onclick: () => { if (chosen.has(p.id)) chosen.delete(p.id); else chosen.add(p.id); paintExport(); },

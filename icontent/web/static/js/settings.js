@@ -12,7 +12,7 @@ const PROVIDERS = [
   { id: 'gemini', name: 'Gemini', sub: 'Google, có gói miễn phí', key: 'GEMINI_API_KEY', get: 'aistudio.google.com', cfg: { provider: 'openai', model: 'gemini-auto', base_url: 'https://generativelanguage.googleapis.com/v1beta/openai/', api_key_env: 'GEMINI_API_KEY' } },
   { id: 'deepseek', name: 'DeepSeek', sub: 'Rẻ, giỏi tiếng Trung', key: 'DEEPSEEK_API_KEY', get: 'platform.deepseek.com', cfg: { provider: 'openai', model: 'deepseek-chat', base_url: 'https://api.deepseek.com', api_key_env: 'DEEPSEEK_API_KEY' } },
   { id: 'offline', name: 'Dịch offline', sub: 'Ngay trên máy, không cần key', key: '', get: '', cfg: { provider: 'offline', model: '', base_url: '', api_key_env: '' } },
-  { id: 'ollama', name: 'Ollama', sub: 'Tự chọn model AI chạy trên máy', key: '', get: 'ollama.com', cfg: { provider: 'openai', model: 'qwen2.5', base_url: 'http://localhost:11434/v1', api_key_env: '' } },
+  { id: 'ollama', name: 'Ollama', sub: 'Tự chọn model AI chạy trên máy', key: '', get: 'ollama.com', cfg: { provider: 'openai', model: 'qwen2.5:3b', base_url: 'http://127.0.0.1:11434/v1', api_key_env: '' } },
   { id: 'google', name: 'Google dịch', sub: 'Miễn phí, kém tự nhiên, dễ bị chặn', key: '', get: '', cfg: { provider: 'google', model: '', base_url: '', api_key_env: '' } },
 ];
 
@@ -53,23 +53,54 @@ export async function viewSettings(main, alive) {
   // ------------------------------------------------ kết nối AI
   let selected = providerOf(vals.translate);
   let keyState = (keys && keys.keys) || {};
+  let ollamaSt = null;
+  async function refreshOllama(notify = false) {
+    try {
+      ollamaSt = await api('GET', '/api/ollama/status');
+      if (provRow.isConnected) paintProviders();
+      if (notify) {
+        if (!ollamaSt.running) toast('Ollama chưa bật (127.0.0.1:11434)', 'warn');
+        else if (ollamaSt.active_in_config && ollamaSt.model_installed) toast(`Ollama đang dùng: ${ollamaSt.configured_model}`, 'success');
+        else if (!ollamaSt.model_installed) toast(`Chưa tải model ${ollamaSt.configured_model || ''}`, 'warn');
+        else toast('Ollama đang chạy, bấm "Lưu & dùng model này" để kích hoạt', 'info');
+      }
+    } catch (e) {
+      if (notify) toast('Chưa gọi được API trạng thái Ollama (hãy tắt và mở lại ứng dụng): ' + e.message, 'error');
+    }
+  }
+  refreshOllama();
   const provRow = el('div', { class: 'prov-row', role: 'radiogroup', 'aria-label': 'Nhà cung cấp dịch' });
   const provDetail = el('div', { class: 'prov-detail' });
+  function ollamaBadge() {
+    if (!ollamaSt) return null;
+    if (!ollamaSt.running) return el('span', { class: 'prov-warn' }, icon('alert'), 'Ollama chưa bật');
+    if (ollamaSt.active_in_config) {
+      if (!ollamaSt.model_installed) return el('span', { class: 'prov-warn' }, icon('alert'), `Chưa tải ${ollamaSt.configured_model || 'model'}`);
+      return el('span', { class: 'prov-ok' }, icon('check'),
+        `Đang dùng: ${ollamaSt.configured_model}` + (ollamaSt.model_loaded ? ' (đang nạp GPU)' : ''));
+    }
+    const n = (ollamaSt.installed_models || []).length;
+    return el('span', { class: 'dim small' }, n ? `Sẵn sàng (${n} model) · Chưa chọn dùng` : 'Ollama đang chạy · Chưa tải model');
+  }
   function paintProviders() {
     provRow.replaceChildren(...PROVIDERS.map((p) => {
       const ks = p.key && keyState[p.key];
       const cnt = (ks && ks.count) || (ks && ks.set ? 1 : 0);
+      const badge = p.id === 'ollama'
+        ? ollamaBadge()
+        : (cnt > 0 ? el('span', { class: 'prov-ok' }, icon('check'), cnt > 1 ? `Đã nạp ${cnt} key (Xoay vòng)` : 'Đã có key') : null);
       return el('button', {
         type: 'button', class: 'prov' + (selected === p.id ? ' active' : ''), role: 'radio', 'aria-checked': selected === p.id ? 'true' : 'false',
         onclick: () => {
           selected = p.id;
-          for (const [k, v] of Object.entries(p.cfg)) setPath(vals, 'translate.' + k, v);
+          const keepModel = p.id === 'ollama' && vals.translate && vals.translate.model && providerOf(vals.translate) === 'ollama'
+            ? vals.translate.model : null;
+          for (const [k, v] of Object.entries(p.cfg)) setPath(vals, 'translate.' + k, k === 'model' && keepModel ? keepModel : v);
           form.syncAll();
           paintProviders();
           updDirty();
         },
-      }, el('b', { text: p.name }), el('span', { class: 'dim small', text: p.sub }),
-        cnt > 0 ? el('span', { class: 'prov-ok' }, icon('check'), cnt > 1 ? `Đã nạp ${cnt} key (Xoay vòng)` : 'Đã có key') : null);
+      }, el('b', { text: p.name }), el('span', { class: 'dim small', text: p.sub }), badge);
     }));
     const p = PROVIDERS.find((x) => x.id === selected);
     if (!p) { provDetail.replaceChildren(el('p', { class: 'muted small', text: 'Đang dùng cấu hình API tùy chỉnh trong config.yaml.' })); return; }
@@ -220,12 +251,62 @@ export async function viewSettings(main, alive) {
       kids.push(aiPacks({ only: 'translate', onReady: () => loadStatus() }),
         el('p', { class: 'dim small', text: 'Khi chưa có key, hoặc AI đã chọn lỗi giữa chừng (quá tải, hết hạn mức), iContent tự dịch tiếp bằng cách này thay vì Google.' }));
     } else if (p.id === 'ollama') {
-      kids.push(el('div', { class: 'key-row' }, testBtn), el('p', { class: 'dim small' }, 'Cài từ ', el('a', { href: 'https://ollama.com', target: '_blank', rel: 'noreferrer', text: 'ollama.com' }), ', rồi chạy: ollama pull qwen2.5. Câu thoại không rời khỏi máy của bạn.'));
+      const mInp = el('input', {
+        class: 'input', value: (vals.translate && vals.translate.model) || (cfg.config && cfg.config.translate && cfg.config.translate.model) || 'qwen2.5:3b',
+        placeholder: 'Tên model (vd: qwen2.5:3b)', spellcheck: 'false', 'aria-label': 'Model Ollama',
+      });
+      const saveM = el('button', {
+        class: 'btn btn-primary', onclick: () => busy(saveM, async () => {
+          const m = mInp.value.trim();
+          if (!m) { toast('Hãy nhập tên model Ollama', 'warn'); return; }
+          await api('PUT', '/api/config', { values: { translate: { provider: 'openai', model: m, base_url: 'http://127.0.0.1:11434/v1', api_key_env: '' } } });
+          await loadConfig();
+          cfg = { config: S.config, defaults: S.defaults, user: S.user, path: S.cfgPath };
+          setPath(vals, 'translate.provider', 'openai');
+          setPath(vals, 'translate.model', m);
+          setPath(vals, 'translate.base_url', 'http://127.0.0.1:11434/v1');
+          setPath(vals, 'translate.api_key_env', '');
+          form.syncAll();
+          await refreshOllama();
+          toast(`Đã kích hoạt Ollama với model: ${m}`, 'success');
+        }),
+      }, icon('save'), 'Lưu & dùng model này');
+      const refBtn = el('button', {
+        class: 'btn btn-sm btn-ghost', title: 'Kiểm tra lại trạng thái Ollama',
+        onclick: () => busy(refBtn, () => refreshOllama(true)),
+      }, icon('refresh'), 'Kiểm tra trạng thái');
+      let stLine = null;
+      if (ollamaSt) {
+        if (!ollamaSt.running) {
+          stLine = el('p', { class: 'small err', text: '✕ Ollama chưa chạy (không kết nối được 127.0.0.1:11434). Hãy mở ứng dụng Ollama trước.' });
+        } else if (ollamaSt.active_in_config && ollamaSt.model_installed) {
+          stLine = el('p', { class: 'small ok', text: `✓ Đang sử dụng model "${ollamaSt.configured_model}" làm bộ dịch chính` + (ollamaSt.model_loaded ? ' (đang nạp sẵn trên GPU/RAM).' : ' (sẵn sàng, sẽ tự nạp khi dịch).') });
+        } else if (ollamaSt.active_in_config && !ollamaSt.model_installed) {
+          stLine = el('p', { class: 'small err', text: `⚠ Đã chọn "${ollamaSt.configured_model}" nhưng máy chưa tải model này. Hãy chạy: ollama pull ${ollamaSt.configured_model}` });
+        } else {
+          stLine = el('p', { class: 'small muted', text: 'Ollama đang chạy nhưng chưa lưu làm bộ dịch chính. Bấm "Lưu & dùng model này" để kích hoạt.' });
+        }
+      }
+      const installed = (ollamaSt && ollamaSt.installed_models) || [];
+      const chips = installed.length
+        ? el('div', { class: 'btn-row', style: { marginTop: '6px' } },
+          el('span', { class: 'dim small', text: 'Model đã tải:' }),
+          ...installed.map((m) => el('button', {
+            type: 'button', class: 'chip' + (m === mInp.value.trim() ? ' active' : ''),
+            onclick: () => { mInp.value = m; },
+          }, m)))
+        : null;
+      kids.push(
+        stLine,
+        el('div', { class: 'key-row' }, mInp, saveM, testBtn, refBtn),
+        chips,
+        el('p', { class: 'dim small' }, 'Cài từ ', el('a', { href: 'https://ollama.com', target: '_blank', rel: 'noreferrer', text: 'ollama.com' }), ', chạy: ollama pull qwen2.5:3b (hoặc model bạn muốn). Câu thoại không rời khỏi máy của bạn.'),
+      );
     } else {
       kids.push(el('p', { class: 'dim small', text: 'Không cần key. Bản dịch sát chữ hơn, không có xưng hô theo ngữ cảnh và không có gợi ý tiêu đề, hashtag. Google có thể tạm chặn nếu dịch nhiều.' }));
     }
     kids.push(out);
-    provDetail.replaceChildren(...kids);
+    provDetail.replaceChildren(...kids.filter(Boolean));
   }
 
   // ------------------------------------------------ tình trạng
