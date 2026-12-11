@@ -14,19 +14,26 @@ const C = {
 const GUTTER = 72, RULER = 24, OVERVIEW = 12, MIN_DUR = 0.2, EDGE = 7;
 const TICKS = [0.1, 0.2, 0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300, 600];
 
-export function Timeline({ duration, getSegs, getTime, getActive, onSeek, onSelect, onDrag, onCommit, onOpen, getCuts, getOverlays, getOverlaySel, getScenes, onSelRange, onCutRestore, onOverlayPick, onOverlayDrag, onOverlayCommit, actions }) {
+export function Timeline({ duration, getSegs, getTime, getActive, onSeek, onSelect, onDrag, onCommit, onOpen, getCuts, getOverlays, getOverlaySel, getScenes, onSelRange, onCutRestore, onOverlayPick, onOverlayDrag, onOverlayCommit, getClipboard, hasDubPick, actions }) {
   const canvas = el('canvas', { class: 'tl-canvas', tabindex: '0', 'aria-label': 'Timeline. Dùng danh sách câu bên trái để sửa bằng bàn phím.' });
   const zoomLabel = el('span', { class: 'tl-zoom mono' });
   const hint = el('span', { class: 'tl-hint', text: 'Kéo trên sóng âm để chọn đoạn, tự hít vào điểm chuyển cảnh và đầu câu (giữ Alt để tắt) · Ctrl + lăn chuột để phóng to' });
   const selInfo = el('span', { class: 'tl-sel mono', hidden: true });
-  const cutBtn = el('button', { class: 'btn btn-xs btn-accent', title: 'Cắt bỏ đoạn đã chọn (Delete)', disabled: true, onclick: () => actions.cut() }, icon('scissors'), 'Cắt đoạn');
+  const clipInfo = el('span', { class: 'tl-clip-info', hidden: true });
+  const cutBtn = el('button', { class: 'btn btn-xs btn-accent', title: 'Cắt bỏ đoạn video đã chọn (Delete)', disabled: true, onclick: () => actions.cut() }, icon('scissors'), 'Cắt đoạn');
   const keepBtn = el('button', { class: 'btn btn-xs', title: 'Chỉ giữ đoạn đã chọn, cắt hết phần còn lại', disabled: true, onclick: () => actions.keep() }, 'Chỉ giữ đoạn này');
   const clipBtn = el('button', { class: 'btn btn-xs', title: 'Xuất đoạn đã chọn thành một video riêng', disabled: true, onclick: () => actions.exportClip() }, icon('export'), 'Xuất clip');
+  const cutDubBtn = el('button', { class: 'btn btn-xs', title: 'Cắt câu / đoạn lồng tiếng đang chọn để chuyển sang vị trí khác (Ctrl+X)', disabled: true, onclick: () => actions.cutDub && actions.cutDub() }, icon('scissors'), 'Cắt thoại');
+  const copyDubBtn = el('button', { class: 'btn btn-xs', title: 'Sao chép câu / đoạn lồng tiếng đang chọn (Ctrl+C)', disabled: true, onclick: () => actions.copyDub && actions.copyDub() }, icon('copy'), 'Chép');
+  const pasteDubBtn = el('button', { class: 'btn btn-xs', title: 'Dán đoạn lồng tiếng đã cắt/chép vào vị trí kim phát (Ctrl+V)', disabled: true, onclick: () => actions.pasteDub && actions.pasteDub() }, icon('paste'), 'Dán');
   const root = el('div', { class: 'tl' },
     el('div', { class: 'tl-bar' }, icon('layers'), el('span', { class: 'tl-name', text: 'Timeline' }),
       el('button', { class: 'btn btn-xs', title: 'Đặt điểm đầu đoạn tại kim phát (phím I)', onclick: () => markIn() }, 'Điểm đầu'),
       el('button', { class: 'btn btn-xs', title: 'Đặt điểm cuối đoạn tại kim phát (phím O)', onclick: () => markOut() }, 'Điểm cuối'),
-      cutBtn, keepBtn, clipBtn, selInfo, hint, el('span', { class: 'grow' }),
+      cutBtn, keepBtn, clipBtn,
+      el('span', { class: 'tb-sep' }),
+      cutDubBtn, copyDubBtn, pasteDubBtn,
+      selInfo, clipInfo, hint, el('span', { class: 'grow' }),
       el('button', { class: 'btn btn-xs btn-icon btn-ghost', title: 'Thu nhỏ (−)', 'aria-label': 'Thu nhỏ', onclick: () => zoom(1 / 1.5) }, icon('minus')),
       zoomLabel,
       el('button', { class: 'btn btn-xs btn-icon btn-ghost', title: 'Phóng to (+)', 'aria-label': 'Phóng to', onclick: () => zoom(1.5) }, icon('plus')),
@@ -36,7 +43,7 @@ export function Timeline({ duration, getSegs, getTime, getActive, onSeek, onSele
   const ctx = canvas.getContext('2d');
   const T = {
     root, pps: 0, sx: 0, w: 0, h: 0, dpr: 1, peaks: { audio: null, dub: null }, hover: -1, hoverEdge: '', drag: null,
-    follow: true, raf: 0, draw: requestDraw, setPeaks, fit, zoomBy: zoom, reveal, destroy, sel: null, markIn, markOut, setSel, clearSel,
+    follow: true, raf: 0, draw: requestDraw, setPeaks, fit, zoomBy: zoom, reveal, destroy, sel: null, markIn, markOut, setSel, clearSel, syncButtons,
   };
   const dur = () => Math.max(1, duration());
   const tracks = () => {
@@ -48,13 +55,26 @@ export function Timeline({ duration, getSegs, getTime, getActive, onSeek, onSele
     const ovH = Math.max(22, Math.floor(rest * 0.4));
     return { zh: [top, wave], dub: [top + wave, wave], sub: [top + 2 * wave, rest - ovH], ov: [top + 2 * wave + rest - ovH, ovH] };
   };
+  function syncButtons() {
+    const canPick = hasDubPick ? hasDubPick() : (getActive() >= 0);
+    cutDubBtn.disabled = !canPick;
+    copyDubBtn.disabled = !canPick;
+    const cb = getClipboard ? getClipboard() : null;
+    const n = cb && cb.items ? cb.items.length : 0;
+    pasteDubBtn.disabled = !n;
+    pasteDubBtn.classList.toggle('btn-accent', n > 0);
+    pasteDubBtn.replaceChildren(icon('paste'), n > 1 ? `Dán (${n})` : 'Dán');
+    clipInfo.hidden = !n || !!T.sel;
+    if (n) clipInfo.textContent = `${cb.mode === 'cut' ? 'Đã cắt' : 'Đã chép'} ${n} câu · đặt kim phát rồi bấm Dán`;
+    hint.hidden = !!T.sel || n > 0;
+  }
   function setSel(a, b) {
     T.sel = a == null ? null : [Math.min(a, b), Math.max(a, b)];
     const on = !!T.sel && T.sel[1] - T.sel[0] > 0.05;
     cutBtn.disabled = keepBtn.disabled = clipBtn.disabled = !on;
     selInfo.hidden = !T.sel;
-    hint.hidden = !!T.sel;
     if (T.sel) selInfo.textContent = `${fmtTime(T.sel[0])} → ${fmtTime(T.sel[1])} (${(T.sel[1] - T.sel[0]).toFixed(1).replace('.', ',')} giây)`;
+    syncButtons();
     if (onSelRange) onSelRange(T.sel);
     requestDraw();
   }
@@ -128,12 +148,23 @@ export function Timeline({ duration, getSegs, getTime, getActive, onSeek, onSele
     // vùng có lời trên hai track âm thanh
     ctx.save();
     ctx.beginPath(); ctx.rect(GUTTER, 0, w - GUTTER, h); ctx.clip();
-    for (const s of segs) {
+    for (let i = 0; i < segs.length; i++) {
+      const s = segs[i];
       const a = t2x(s.start), b = t2x(s.end);
       if (b >= GUTTER && a <= w) { ctx.fillStyle = C.zhDim; ctx.fillRect(a, tr.zh[0], b - a, tr.zh[1]); }
-      if (s.dub_start != null) {
-        const c = t2x(s.dub_start), d = t2x(s.dub_end != null ? s.dub_end : s.end);
-        if (d >= GUTTER && c <= w) { ctx.fillStyle = C.dubDim; ctx.fillRect(c, tr.dub[0], d - c, tr.dub[1]); }
+      const ds = s.dub_start != null ? s.dub_start : s.start;
+      const de = s.dub_end != null ? s.dub_end : s.end;
+      const c = t2x(ds), d = t2x(de);
+      if (d >= GUTTER && c <= w) {
+        if (s.dub_start != null || i === act) {
+          ctx.fillStyle = i === act ? 'rgba(255,178,36,.24)' : C.dubDim;
+          ctx.fillRect(c, tr.dub[0], Math.max(2, d - c), tr.dub[1]);
+        }
+        if (i === act) {
+          ctx.strokeStyle = C.on;
+          ctx.lineWidth = 1.25;
+          ctx.strokeRect(c + 0.5, tr.dub[0] + 0.5, Math.max(2, d - c - 1), tr.dub[1] - 1);
+        }
       }
     }
     drawWave('audio', tr.zh, C.zh);
