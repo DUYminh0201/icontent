@@ -902,7 +902,6 @@ select.input-xs { padding-right: 22px; background-position: right 5px center; }
 
 /* ------------------------------------------------------------------ dựng trong Studio */
 .tl-sel { font-size: 11.5px; color: var(--amber); white-space: nowrap; }
-.tl-clip-info { font-size: 11.5px; color: var(--amber); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 300px; }
 .tl-bar .btn-accent:not(:disabled) { border-color: var(--amber-line); color: var(--amber); }
 .ln.in-cut { opacity: .42; }
 .ln.in-cut::after { content: "Đã cắt"; position: absolute; right: 8px; top: 8px; font-size: 10.5px; color: var(--live); font-weight: 600; }
