@@ -60,12 +60,16 @@ export function Timeline({ duration, getSegs, getTime, getActive, onSeek, onSele
     cutDubBtn.disabled = !canPick;
     copyDubBtn.disabled = !canPick;
     const cb = getClipboard ? getClipboard() : null;
-    const n = cb && cb.items ? cb.items.length : 0;
+    const nSeg = cb && cb.items ? cb.items.length : 0;
+    const n = nSeg || (cb && cb.token ? 1 : 0);
     pasteDubBtn.disabled = !n;
     pasteDubBtn.classList.toggle('btn-accent', n > 0);
     pasteDubBtn.replaceChildren(icon('paste'), n > 1 ? `Dán (${n})` : 'Dán');
     clipInfo.hidden = !n || !!T.sel;
-    if (n) clipInfo.textContent = `${cb.mode === 'cut' ? 'Đã cắt' : 'Đã chép'} ${n} câu · đặt kim phát rồi bấm Dán`;
+    if (n) {
+      const what = nSeg ? `${nSeg} đoạn lồng tiếng` : 'đoạn giọng lồng';
+      clipInfo.textContent = `${cb.mode === 'cut' ? 'Đã cắt' : 'Đã chép'} ${what} · đặt kim phát rồi bấm Dán`;
+    }
     hint.hidden = !!T.sel || n > 0;
   }
   function setSel(a, b) {

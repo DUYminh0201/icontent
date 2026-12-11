@@ -56,7 +56,7 @@ export async function viewStudio(main, alive, id) {
   const st = {
     id, job, segs: [], rows: [], snap: new Map(), watchQid: null, speakerFilter: '',
     handled: new Set(S.queue.filter((i) => !['queued', 'running'].includes(i.state)).map((i) => i.qid)),
-    dirty: 0, userScrollAt: 0, activeIdx: -1, discard: false, runActive: false, history: [], future: [], lastHist: '', clipboard: null,
+    dirty: 0, userScrollAt: 0, activeIdx: -1, discard: false, runActive: false, history: [], future: [], lastHist: '', clipboard: null, dubRev: '',
     vals: deepMerge(clone(S.config) || {}, job.options || {}),
     pausePlayer: () => player.pause(),
   };
@@ -705,7 +705,19 @@ export async function viewStudio(main, alive, id) {
     focusLine(r.i);
   }
 
-  // ---- cắt / sao chép / dán đoạn lồng tiếng trên timeline
+  // ---- cắt / sao chép / dán đoạn lồng tiếng trên timeline (cập nhật cả giọng lồng dub.wav và phụ đề)
+  function refreshDubAudio(switchPreview = true) {
+    const t = player.time();
+    player.setBust(Date.now());
+    if (switchPreview && player.mode === 'final') {
+      player.setMode('preview', true);
+      player.seek(t);
+    } else if (player.mode === 'preview') {
+      player.setMode('preview', true);
+      player.seek(t);
+    }
+    loadPeaks('dub');
+  }
   function pickedSegIndices() {
     if (tl && tl.sel && tl.sel[1] - tl.sel[0] > 0.05) {
       const [a, b] = tl.sel;
@@ -722,46 +734,96 @@ export async function viewStudio(main, alive, id) {
     if (st.activeIdx >= 0 && st.segs[st.activeIdx]) return [st.activeIdx];
     return [];
   }
-  function takeDubSegs(mode) {
+  async function takeDubSegs(mode) {
     const idxs = pickedSegIndices();
-    if (!idxs.length) {
-      toast('Hãy bấm chọn 1 câu phụ đề hoặc kéo chọn đoạn lồng tiếng trên timeline trước', 'info');
+    const hasRange = !!(tl && tl.sel && tl.sel[1] - tl.sel[0] > 0.05);
+    if (!idxs.length && !(hasRange && hasFile('dub'))) {
+      toast('Hãy bấm chọn 1 câu phụ đề hoặc kéo chọn đoạn lồng tiếng trên sóng âm trước', 'info');
       return;
     }
-    const base = st.segs[idxs[0]].start;
-    const items = idxs.map((i) => {
-      const s = st.segs[i];
-      return {
-        offset: +(s.start - base).toFixed(3),
-        dur: +Math.max(0.2, s.end - s.start).toFixed(3),
-        seg: clone(s),
-      };
-    });
-    st.clipboard = { mode, items };
+    let ranges = [];
+    let items = [];
+    if (idxs.length) {
+      const base = st.segs[idxs[0]].start;
+      items = idxs.map((i) => {
+        const s = st.segs[i];
+        return {
+          offset: +(s.start - base).toFixed(3),
+          dur: +Math.max(0.2, s.end - s.start).toFixed(3),
+          seg: clone(s),
+        };
+      });
+      ranges = idxs.map((i) => {
+        const s = st.segs[i];
+        const a = s.dub_start != null ? s.dub_start : s.start;
+        const b = s.dub_end != null ? s.dub_end : s.end;
+        return [+a.toFixed(3), +Math.max(a + 0.05, b).toFixed(3)];
+      });
+    } else {
+      ranges = [[+tl.sel[0].toFixed(3), +tl.sel[1].toFixed(3)]];
+    }
+    const audioBase = ranges[0][0];
+    const audioOffsets = ranges.map(([a]) => +(a - audioBase).toFixed(3));
+    const audioDurs = ranges.map(([a, b]) => +(b - a).toFixed(3));
+    let token = '';
+    if (hasFile('dub')) {
+      try {
+        const res = await api('POST', `/api/jobs/${enc(id)}/dub/cut`, { ranges, copy_only: mode === 'copy' });
+        token = res.token || '';
+        if (mode === 'cut') {
+          if (!st.dubRev && res.prev_rev) { st.dubRev = res.prev_rev; st.lastHist = editState(); }
+          if (res.rev) st.dubRev = res.rev;
+        }
+      } catch (e) {
+        toast('Không cắt được âm thanh giọng lồng: ' + e.message, 'error');
+        return;
+      }
+    }
+    st.clipboard = { mode, token, audioOffsets, audioDurs, items };
     if (mode === 'cut') {
-      const drop = new Set(idxs);
-      st.segs = st.segs.filter((_, i) => !drop.has(i));
+      if (idxs.length) {
+        const drop = new Set(idxs);
+        st.segs = st.segs.filter((_, i) => !drop.has(i));
+      }
       if (tl && tl.sel) tl.clearSel();
+      st.job.stale = true;
       buildRows(false);
       pushHistory();
       player.refreshSub();
-      toast(`Đã cắt ${items.length} đoạn lồng tiếng. Đặt kim phát vào vị trí mới rồi bấm Dán (Ctrl+V)`, 'success', { timeout: 3000 });
+      if (hasFile('dub')) refreshDubAudio(true);
+      const label = items.length ? `${items.length} đoạn lồng tiếng` : 'đoạn giọng lồng';
+      toast(`Đã cắt ${label}. Đặt kim phát vào vị trí mới rồi bấm Dán (Ctrl+V)`, 'success', { timeout: 3000 });
     } else {
       if (tl) tl.syncButtons();
-      toast(`Đã sao chép ${items.length} đoạn lồng tiếng. Đặt kim phát vào vị trí mới rồi bấm Dán (Ctrl+V)`, 'success', { timeout: 3000 });
+      const label = items.length ? `${items.length} đoạn lồng tiếng` : 'đoạn giọng lồng';
+      toast(`Đã sao chép ${label}. Đặt kim phát vào vị trí mới rồi bấm Dán (Ctrl+V)`, 'success', { timeout: 3000 });
     }
   }
-  function pasteDubSegs() {
-    if (!st.clipboard || !st.clipboard.items.length) {
+  async function pasteDubSegs() {
+    if (!st.clipboard || (!st.clipboard.items.length && !st.clipboard.token)) {
       toast('Chưa có đoạn lồng tiếng nào để dán', 'info');
       return;
     }
     const dur = meta().duration || (st.segs.length ? st.segs[st.segs.length - 1].end : 60);
     const at = clamp(player.time(), 0, Math.max(0, dur - 0.2));
+    if (st.clipboard.token && hasFile('dub')) {
+      try {
+        const res = await api('POST', `/api/jobs/${enc(id)}/dub/paste`, {
+          token: st.clipboard.token,
+          offsets: st.clipboard.audioOffsets || [0],
+          at,
+        });
+        if (!st.dubRev && res.prev_rev) { st.dubRev = res.prev_rev; st.lastHist = editState(); }
+        if (res.rev) st.dubRev = res.rev;
+      } catch (e) {
+        toast('Không dán được âm thanh giọng lồng: ' + e.message, 'error');
+        return;
+      }
+    }
     const usedIds = new Set(st.segs.map((s) => s.id));
     let nextId = Math.max(0, ...st.segs.map((s) => s.id), ...Array.from(st.snap.keys())) + 1;
     const insertedIds = [];
-    for (const item of st.clipboard.items) {
+    st.clipboard.items.forEach((item, idx) => {
       const reuseId = st.clipboard.mode === 'cut' && !usedIds.has(item.seg.id);
       const nid = reuseId ? item.seg.id : nextId++;
       usedIds.add(nid);
@@ -772,29 +834,38 @@ export async function viewStudio(main, alive, id) {
         nsStart = +Math.max(0, nsEnd - item.dur).toFixed(3);
       }
       if (nsEnd - nsStart < 0.2) nsEnd = +(nsStart + 0.2).toFixed(3);
+      const aOff = (st.clipboard.audioOffsets && st.clipboard.audioOffsets[idx] != null) ? st.clipboard.audioOffsets[idx] : item.offset;
+      const aDur = (st.clipboard.audioDurs && st.clipboard.audioDurs[idx] != null) ? st.clipboard.audioDurs[idx] : item.dur;
+      const ds = st.clipboard.token ? +(at + aOff).toFixed(3) : null;
+      const de = st.clipboard.token ? +(at + aOff + aDur).toFixed(3) : null;
       const ns = Object.assign({}, clone(item.seg), {
-        id: nid, start: nsStart, end: nsEnd, dub_start: null, dub_end: null, speed: null,
+        id: nid, start: nsStart, end: nsEnd, dub_start: ds, dub_end: de, speed: null,
         rec: reuseId ? (item.seg.rec || '') : '',
       });
       if (!st.snap.has(nid)) st.snap.set(nid, '');
       st.segs.push(ns);
       insertedIds.push(nid);
-    }
-    st.segs.sort((a, b) => a.start - b.start);
+    });
+    if (insertedIds.length) st.segs.sort((a, b) => a.start - b.start);
+    st.job.stale = true;
     buildRows(false);
     pushHistory();
     player.refreshSub();
-    const firstIdx = st.segs.findIndex((s) => s.id === insertedIds[0]);
-    const lastSeg = st.segs.find((s) => s.id === insertedIds[insertedIds.length - 1]);
-    if (firstIdx >= 0) {
-      focusLine(firstIdx, false);
-      if (tl) tl.reveal(st.segs[firstIdx].start, lastSeg ? lastSeg.end : st.segs[firstIdx].end);
+    if (st.clipboard.token && hasFile('dub')) refreshDubAudio(true);
+    if (insertedIds.length) {
+      const firstIdx = st.segs.findIndex((s) => s.id === insertedIds[0]);
+      const lastSeg = st.segs.find((s) => s.id === insertedIds[insertedIds.length - 1]);
+      if (firstIdx >= 0) {
+        focusLine(firstIdx, false);
+        if (tl) tl.reveal(st.segs[firstIdx].start, lastSeg ? lastSeg.end : st.segs[firstIdx].end);
+      }
     }
-    toast(`Đã dán ${insertedIds.length} đoạn lồng tiếng tại ${fmtTime(at)}. Bấm "Cập nhật video" để ghép âm thanh`, 'success', { timeout: 3200 });
+    const label = insertedIds.length ? `${insertedIds.length} đoạn lồng tiếng` : 'đoạn giọng lồng';
+    toast(`Đã dán ${label} tại ${fmtTime(at)}. Nghe thử ngay ở chế độ Xem trước, xong bấm "Cập nhật video"`, 'success', { timeout: 3400 });
   }
 
   // ---- hoàn tác / làm lại
-  const editState = () => JSON.stringify({ s: st.segs.map((x) => { const o = {}; for (const k of HISTORY_FIELDS) o[k] = x[k]; return o; }), c: cuts(), o: overlays(), p: pins(), f: [getPath(st.vals, 'edit.focus_x'), getPath(st.vals, 'edit.focus_y')] });
+  const editState = () => JSON.stringify({ s: st.segs.map((x) => { const o = {}; for (const k of HISTORY_FIELDS) o[k] = x[k]; return o; }), c: cuts(), o: overlays(), p: pins(), f: [getPath(st.vals, 'edit.focus_x'), getPath(st.vals, 'edit.focus_y')], dr: st.dubRev || '' });
   function pushHistory() {
     const cur = editState();
     if (cur === st.lastHist) return;
@@ -826,6 +897,10 @@ export async function viewStudio(main, alive, id) {
     setPath(st.vals, 'edit.cuts', d.c);
     setPath(st.vals, 'edit.overlays', d.o);
     setPath(st.vals, 'edit.reframe_pins', d.p || []);
+    if (d.dr && d.dr !== st.dubRev && hasFile('dub')) {
+      st.dubRev = d.dr;
+      api('POST', `/api/jobs/${enc(id)}/dub/restore`, { rev: d.dr }).then(() => refreshDubAudio(false)).catch(() => {});
+    }
     st.lastHist = json;
     buildRows(false);
     if (editChanged) { st.ovSel = -1; inspector.editChanged(); }
@@ -996,7 +1071,7 @@ export async function viewStudio(main, alive, id) {
     onOverlayDrag: () => { player.refreshSub(); if (inspector) inspector.onEdit(true); },
     onOverlayCommit: () => commitEdit(),
     getClipboard: () => st.clipboard,
-    hasDubPick: () => pickedSegIndices().length > 0,
+    hasDubPick: () => pickedSegIndices().length > 0 || !!(tl && tl.sel && tl.sel[1] - tl.sel[0] > 0.05 && hasFile('dub')),
     actions: {
       cut: () => editing.cutSelection(), keep: () => editing.keepSelection(), exportClip: () => busy(null, () => editing.exportSelection()),
       cutDub: () => takeDubSegs('cut'), copyDub: () => takeDubSegs('copy'), pasteDub: () => pasteDubSegs(),
