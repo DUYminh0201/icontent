@@ -1,6 +1,6 @@
 /* Điểm khởi động: router, bảng lệnh nhanh (Ctrl+K). */
 import {
-  $, S, api, closeAllModals, closePop, el, emptyState, enc, errorState, fmtDur, icon, loadFonts, loadStatus, loadVoices, modalStack, openModal,
+  $, S, api, busy, closeAllModals, closePop, el, emptyState, enc, errorState, fmtDur, icon, loadFonts, loadStatus, loadVoices, modalHead, modalStack, openModal,
   pollQueue, pollSoon, stopAudio, confirmDialog, toast, licenseHooks,
 } from './core.js';
 import { showLicenseGate } from './license.js';
@@ -120,6 +120,7 @@ async function openPalette() {
     { label: 'Đọc văn bản thành giọng nói', icon: 'mic', run: go('#/voice') },
     { label: 'Cài đặt', icon: 'sliders', run: go('#/settings') },
     { label: 'Kết nối AI dịch', icon: 'key', run: go('#/settings') },
+    { label: 'Kiểm tra cập nhật từ GitHub', icon: 'download', run: () => checkGitUpdate(true) },
     { label: 'Giới thiệu', icon: 'info', run: go('#/about') },
     { label: 'Phím tắt', hint: '?', icon: 'keyboard', run: () => openShortcuts() },
   ];
@@ -160,11 +161,74 @@ document.addEventListener('keydown', (e) => {
   if (m && m.dismissable) { e.preventDefault(); m.close(); }
 });
 
+let gitUpdateInfo = null;
+function openUpdateModal(info) {
+  const applyBtn = el('button', { class: 'btn btn-primary' }, icon('download'), 'Cập nhật ngay');
+  const commits = (info.commits || []).length
+    ? el('ul', { class: 'upd-commits' }, info.commits.map((c) => el('li', { class: 'mono small', text: c })))
+    : null;
+  const m = openModal([
+    modalHead('download', 'Có bản cập nhật mới từ GitHub', () => m),
+    el('div', { class: 'modal-body' },
+      el('p', { class: 'small', text: `Phiên bản hiện tại: ${info.local || '?'} → Bản mới: ${info.remote || '?'} (${info.behind} thay đổi mới).` }),
+      commits,
+      el('p', { class: 'dim small', text: 'API key, cài đặt và các video bạn đã làm được giữ nguyên không bị ảnh hưởng.' })),
+    el('div', { class: 'modal-foot' },
+      el('button', { class: 'btn btn-ghost', onclick: () => m.close() }, 'Để sau'),
+      applyBtn),
+  ], { cls: 'modal-sm' });
+  applyBtn.addEventListener('click', () => busy(applyBtn, async () => {
+    try {
+      const r = await api('POST', '/api/update/apply');
+      m.close();
+      const btn = $('#update-btn');
+      if (btn) btn.hidden = true;
+      gitUpdateInfo = null;
+      toast(r.message || 'Đã cập nhật xong! Hãy đóng và mở lại iContent Studio để áp dụng.', 'success', { timeout: 10000 });
+    } catch (e) {
+      toast('Cập nhật thất bại: ' + e.message, 'error', { timeout: 7000 });
+    }
+  }));
+}
+
+async function checkGitUpdate(manual = false) {
+  const btn = $('#update-btn');
+  try {
+    const r = await api('GET', '/api/update/check');
+    if (r && r.has_update) {
+      gitUpdateInfo = r;
+      if (btn) {
+        btn.hidden = false;
+        btn.title = `Có ${r.behind} bản cập nhật mới (${r.local} → ${r.remote})`;
+      }
+      if (manual) {
+        openUpdateModal(r);
+      } else {
+        toast(`Có ${r.behind} bản cập nhật mới trên GitHub (${r.local} → ${r.remote})`, 'info', {
+          timeout: 8000,
+          actions: [{ label: 'Cập nhật ngay', onClick: () => openUpdateModal(r) }],
+        });
+      }
+    } else {
+      if (btn) btn.hidden = true;
+      if (manual) {
+        if (r && !r.supported) toast('Thư mục này chưa kết nối Git (hãy tải bằng git clone để cập nhật tự động)', 'info');
+        else if (r && r.error) toast('Chưa kiểm tra được GitHub: ' + r.error, 'warn');
+        else toast(`Bạn đang dùng bản mới nhất (${(r && r.local) || ''})`, 'success');
+      }
+    }
+  } catch (e) {
+    if (manual) toast('Không kiểm tra được cập nhật: ' + e.message, 'error');
+  }
+}
+
 async function boot() {
   // trước mọi thứ, kể cả màn Kích hoạt: máy chủ phải biết cửa sổ còn mở. Nối lại được thì vẽ lại trang đang báo lỗi mất kết nối
   startConn(() => { if ($('#main .empty.error')) route(); pollSoon(); });
   if (!location.hash || location.hash === '#' || location.hash === '#/') history.replaceState(null, '', '#/home');
   $('#cmdk-btn').addEventListener('click', () => openPalette());
+  const updBtn = $('#update-btn');
+  if (updBtn) updBtn.addEventListener('click', () => { if (gitUpdateInfo) openUpdateModal(gitUpdateInfo); else checkGitUpdate(true); });
   // bản phát hành chưa kích hoạt: chỉ hiện màn Kích hoạt, không gọi chức năng nào (máy chủ cũng chặn)
   licenseHooks.add((st) => { S.license = st; showLicenseGate(st); });
   try { S.license = await api('GET', '/api/license'); } catch (_) { S.license = null; }
@@ -173,6 +237,7 @@ async function boot() {
   loadFonts();
   loadVoices();
   pollQueue();
+  checkGitUpdate(false);
   setInterval(loadStatus, 60000);
 }
 boot();

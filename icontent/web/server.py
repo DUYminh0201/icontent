@@ -810,6 +810,92 @@ def create_app(config_path: str | None = None) -> FastAPI:
         except Exception as e:
             raise HTTPException(502, friendly_translate_error(e, cfg.translate.provider))
 
+    # ------------------------------------------------------------------ kiểm tra & cập nhật từ GitHub
+    def _git_cmd(args: list[str], timeout: int = 15) -> tuple[int, str, str]:
+        git_bin = shutil.which("git")
+        if not git_bin:
+            return 127, "", "Máy chưa cài Git"
+        kw: dict = {"cwd": str(ROOT), "capture_output": True, "text": True, "encoding": "utf-8", "errors": "replace", "timeout": timeout}
+        if os.name == "nt":
+            kw["creationflags"] = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+        try:
+            r = subprocess.run([git_bin, *args], **kw)
+            return r.returncode, (r.stdout or "").strip(), (r.stderr or "").strip()
+        except subprocess.TimeoutExpired:
+            return 124, "", "Hết thời gian kết nối GitHub"
+        except Exception as e:
+            return 1, "", str(e)
+
+    @app.get("/api/update/check")
+    def update_check():
+        if not (ROOT / ".git").exists():
+            return {"supported": False, "has_update": False, "reason": "Không phải thư mục Git"}
+        rc, _, err = _git_cmd(["fetch", "origin", "--quiet"], timeout=12)
+        if rc != 0:
+            return {"supported": True, "has_update": False, "error": err or "Không kiểm tra được GitHub"}
+        _, branch, _ = _git_cmd(["rev-parse", "--abbrev-ref", "HEAD"])
+        branch = branch or "main"
+        remote_ref = f"origin/{branch}"
+        rc_r, remote_sha, _ = _git_cmd(["rev-parse", "--short", remote_ref])
+        if rc_r != 0:
+            remote_ref = "origin/main"
+            rc_r, remote_sha, _ = _git_cmd(["rev-parse", "--short", remote_ref])
+            if rc_r != 0:
+                return {"supported": True, "has_update": False, "error": "Không tìm thấy nhánh từ xa"}
+        _, local_sha, _ = _git_cmd(["rev-parse", "--short", "HEAD"])
+        _, cnt_s, _ = _git_cmd(["rev-list", "--count", f"HEAD..{remote_ref}"])
+        behind = int(cnt_s) if cnt_s.isdigit() else 0
+        commits: list[str] = []
+        if behind > 0:
+            _, log_out, _ = _git_cmd(["log", "--oneline", "-n", "5", f"HEAD..{remote_ref}"])
+            commits = [ln.strip() for ln in log_out.splitlines() if ln.strip()]
+        return {
+            "supported": True,
+            "has_update": behind > 0,
+            "behind": behind,
+            "branch": branch,
+            "local": local_sha,
+            "remote": remote_sha,
+            "commits": commits,
+        }
+
+    @app.post("/api/update/apply")
+    def update_apply():
+        if not (ROOT / ".git").exists():
+            raise HTTPException(400, "Thư mục này không phải kho Git (hãy tải bằng git clone để cập nhật tự động)")
+        if st.busy_jobs():
+            raise HTTPException(409, "Đang có video đang xử lý, hãy đợi xong rồi cập nhật")
+        _, before_sha, _ = _git_cmd(["rev-parse", "--short", "HEAD"])
+        _, before_full, _ = _git_cmd(["rev-parse", "HEAD"])
+        _, branch, _ = _git_cmd(["rev-parse", "--abbrev-ref", "HEAD"])
+        branch = branch or "main"
+        rc, out, err = _git_cmd(["pull", "--ff-only", "origin", branch], timeout=60)
+        if rc != 0:
+            rc, out, err = _git_cmd(["pull", "--rebase", "--autostash", "origin", branch], timeout=60)
+            if rc != 0:
+                raise HTTPException(500, f"Không cập nhật được từ GitHub: {err or out}")
+        _, after_sha, _ = _git_cmd(["rev-parse", "--short", "HEAD"])
+        _, after_full, _ = _git_cmd(["rev-parse", "HEAD"])
+        deps_updated = False
+        if before_full and after_full and before_full != after_full:
+            _, diff_files, _ = _git_cmd(["diff", "--name-only", before_full, after_full])
+            if "requirements.txt" in diff_files.splitlines():
+                try:
+                    kw: dict = {"cwd": str(ROOT), "capture_output": True, "text": True, "timeout": 180}
+                    if os.name == "nt":
+                        kw["creationflags"] = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+                    r = subprocess.run([sys.executable, "-m", "pip", "install", "-q", "-r", "requirements.txt"], **kw)
+                    deps_updated = r.returncode == 0
+                except Exception:
+                    deps_updated = False
+        return {
+            "ok": True,
+            "before": before_sha,
+            "after": after_sha,
+            "deps_updated": deps_updated,
+            "message": f"Đã cập nhật từ {before_sha} lên {after_sha}. Hãy đóng và mở lại iContent Studio để áp dụng hoàn toàn.",
+        }
+
     # ------------------------------------------------------------------ bản quyền (key từ bot @Kichhoatkey_bot)
     @app.get("/api/license")
     def license_get():
