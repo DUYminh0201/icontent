@@ -55,6 +55,7 @@ export const FIELDS = {
     label: 'Cách chọn giọng', type: 'select', fallback: 'auto', showIf: dubOn, options: [
       ['auto', 'Tự động: mỗi người nói một giọng'], ['per_line', 'Đoán nam/nữ theo từng câu'],
       ['fixed', 'Một giọng cố định'], ['clone', 'Bắt chước giọng gốc (theo từng nhân vật)'],
+      ['off', 'Không lồng tiếng (chỉ xóa sub)'],
     ],
   },
   'tts.vieneu_voice': { label: 'Giọng', type: 'voice', engine: 'vieneu', showIf: (v) => dubOn(v) && fixed(v) && effE(v) === 'vieneu' },

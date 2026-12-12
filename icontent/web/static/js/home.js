@@ -389,14 +389,20 @@ export async function viewNew(main, alive) {
     ['per_line', 'Đoán nam/nữ theo từng câu'],
     ['fixed', 'Một giọng cố định'],
     ['clone', 'Bắt chước giọng gốc (theo từng nhân vật)'],
+    ['off', 'Không lồng tiếng (chỉ xóa sub)'],
   ];
   const modeSel = el('select', {
     class: 'input input-sm voice-mode-pick',
     title: 'Cách chọn giọng',
     'aria-label': 'Cách chọn giọng',
     onchange: () => {
-      setPath(vals, 'tts.enabled', true);
-      setPath(vals, 'tts.voice_mode', modeSel.value);
+      if (modeSel.value === 'off') {
+        setPath(vals, 'tts.enabled', false);
+        setPath(vals, 'tts.voice_mode', 'off');
+      } else {
+        setPath(vals, 'tts.enabled', true);
+        setPath(vals, 'tts.voice_mode', modeSel.value);
+      }
       persist();
     },
   }, VOICE_MODES.map(([v, l]) => el('option', { value: v }, l)));
@@ -438,7 +444,8 @@ export async function viewNew(main, alive) {
 
   let builtVoiceKey = '';
   syncVoiceBar = (force = false) => {
-    const vm = getPath(vals, 'tts.voice_mode') || 'auto';
+    const isOff = getPath(vals, 'tts.voice_mode') === 'off' || getPath(vals, 'tts.enabled') === false;
+    const vm = isOff ? 'off' : (getPath(vals, 'tts.voice_mode') || 'auto');
     modeSel.value = vm;
     const isFixed = vm === 'fixed';
     fixedVoiceGroup.hidden = !isFixed;
@@ -452,7 +459,7 @@ export async function viewNew(main, alive) {
       builtVoiceKey = k;
       fillVoiceSelect(voiceSel, e, { current: curV, defaultLabel: 'Mặc định', lang: lg });
     }
-    if (langSel) langSel.value = lg;
+    if (langSel) langSel.value = isOff ? 'none' : lg;
   };
   voiceHooks.add(() => {
     if (!voiceInlineBar.isConnected) return voiceInlineBar.dataset.mounted !== '1' ? true : false;
@@ -491,11 +498,24 @@ export async function viewNew(main, alive) {
   const hsPick = el('label', { class: 'lang-wrap' }, icon('scan'), el('span', { class: 'small muted', text: 'Xóa sub' }), hsSel);
 
   // thị trường: dịch và lồng tiếng sang ngôn ngữ nào (lưu cho các lượt sau như mọi tùy chọn của trang này)
+  const langList = [...(S.langs.length ? S.langs : [{ code: 'vi', name: 'Tiếng Việt' }]), { code: 'none', name: 'Không lồng tiếng (chỉ xóa sub)' }];
   const langSel = el('select', {
     class: 'input input-sm lang-pick', title: 'Dịch và lồng tiếng sang', 'aria-label': 'Dịch và lồng tiếng sang',
-    onchange: () => { setPath(vals, 'translate.target_lang', langSel.value); persist(); },
-  }, (S.langs.length ? S.langs : [{ code: 'vi', name: 'Tiếng Việt' }]).map((l) => el('option', { value: l.code }, l.name)));
-  langSel.value = getPath(vals, 'translate.target_lang') || 'vi';
+    onchange: () => {
+      if (langSel.value === 'none') {
+        setPath(vals, 'tts.enabled', false);
+        setPath(vals, 'tts.voice_mode', 'off');
+      } else {
+        setPath(vals, 'translate.target_lang', langSel.value);
+        if (getPath(vals, 'tts.voice_mode') === 'off' || getPath(vals, 'tts.enabled') === false) {
+          setPath(vals, 'tts.enabled', true);
+          setPath(vals, 'tts.voice_mode', 'auto');
+        }
+      }
+      persist();
+    },
+  }, langList.map((l) => el('option', { value: l.code }, l.name)));
+  langSel.value = (getPath(vals, 'tts.voice_mode') === 'off' || getPath(vals, 'tts.enabled') === false) ? 'none' : (getPath(vals, 'translate.target_lang') || 'vi');
   const langPick = el('label', { class: 'lang-wrap' }, icon('globe'), el('span', { class: 'small muted', text: 'Lồng tiếng sang' }), langSel);
 
   // project: chọn thư mục dự án để gom video và file xuất ra

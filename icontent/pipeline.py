@@ -382,11 +382,12 @@ def run_job(src: str, cfg, from_stage: str | None = None, overrides: dict | None
     if opts:
         cfg = with_overrides(cfg, opts)
     log("job", f"{job.name}: {meta.get('title', '')[:70]} | {meta.get('width', 0)}x{meta.get('height', 0)} {float(meta.get('duration') or 0):.1f}s")
-    if not meta.get("has_audio"):
-        raise RuntimeError("Video không có âm thanh — không có gì để nhận dạng/lồng tiếng")
     lang = cfg.translate.target_lang
-    do_translate = cfg.translate.provider != "none"
-    do_dub = bool(cfg.tts.enabled) and do_translate
+    clean_only = (cfg.tts.voice_mode == "off") or (not bool(cfg.tts.enabled) and cfg.translate.provider == "none")
+    if not clean_only and not meta.get("has_audio"):
+        raise RuntimeError("Video không có âm thanh — hãy chọn \"Không lồng tiếng (chỉ xóa sub)\" nếu chỉ muốn xóa phụ đề")
+    do_translate = (not clean_only) and cfg.translate.provider != "none"
+    do_dub = (not clean_only) and bool(cfg.tts.enabled) and do_translate
     if do_translate:
         cfg = _ensure_translator(cfg)
         if lang != "vi" and cfg.translate.provider in ("offline", "google"):
@@ -406,8 +407,8 @@ def run_job(src: str, cfg, from_stage: str | None = None, overrides: dict | None
             cfg = with_overrides(cfg, {"tts": {"engine": eng}})
 
     # ---- audio
-    audio = job / "audio.wav"
-    if "audio" in force or not audio.exists():
+    audio = (job / "audio.wav") if meta.get("has_audio") else None
+    if audio is not None and ("audio" in force or not audio.exists()):
         stage("audio")
         log("audio", "Tách âm thanh ...")
         ffmpeg(["-i", "source.mp4", "-vn", "-ac", "2", "-ar", "44100", "audio.wav"], cwd=job)
@@ -429,7 +430,12 @@ def run_job(src: str, cfg, from_stage: str | None = None, overrides: dict | None
 
     # ---- asr (+ ghép với phụ đề gốc nếu có)
     seg_path, words_path = job / "segments.json", job / "words.json"
-    if "asr" in force or not seg_path.exists():
+    if clean_only:
+        log("job", "Chế độ Không lồng tiếng (chỉ xóa sub): bỏ qua nhận dạng giọng nói, dịch và lồng tiếng")
+        segs = []
+        if not seg_path.exists():
+            save_segments(seg_path, [])
+    elif "asr" in force or not seg_path.exists():
         stage("asr")
         redo_words = not words_path.exists() or (seg_path.exists() and from_stage in ("download", "audio", "separate", "asr"))
         if redo_words:
@@ -452,13 +458,17 @@ def run_job(src: str, cfg, from_stage: str | None = None, overrides: dict | None
         if segs is None:
             segs = resegment(words, cfg.asr)
         if not segs:
-            raise RuntimeError("Video này không có lời thoại nên không có gì để dịch và lồng tiếng (thường là video chỉ có nhạc). Hãy chọn video có người nói.")
+            if not do_dub:
+                log("asr", "Video không có lời thoại — bỏ qua dịch/lồng tiếng, chỉ dựng video đã xóa sub")
+            else:
+                raise RuntimeError("Video này không có lời thoại nên không có gì để dịch và lồng tiếng (thường là video chỉ có nhạc). Hãy chọn \"Không lồng tiếng (chỉ xóa sub)\" nếu chỉ muốn xóa phụ đề.")
         save_segments(seg_path, segs)
         write_srt(job / "subs.zh.srt", [(s.start, s.end, s.ocr or s.text) for s in segs])
         (job / "voice.json").unlink(missing_ok=True)
         (job / "speakers.json").unlink(missing_ok=True)
         log("asr", f"{len(segs)} câu -> subs.zh.srt")
-    segs = load_segments(seg_path)
+    if not clean_only:
+        segs = load_segments(seg_path)
 
     # ---- ai nói câu nào: làm trước khi dịch vì câu gộp lời 2 người phải được tách rồi mới dịch
     voice_src = sep[0] if sep else (job / "asr.wav" if (job / "asr.wav").exists() else audio)
