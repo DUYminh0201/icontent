@@ -18,3 +18,4 @@ nvidia-cudnn-cu12>=9,<10; sys_platform == "win32" or sys_platform == "linux"
 # Tùy chọn:
 #   pip install "audio-separator[gpu]"       -> tách nhạc nền (nặng, kéo theo torch)
 pillow>=10          # ảnh bìa
+mcp>=1.2.0          # MCP server cho AI điều khiển iContent Studio
