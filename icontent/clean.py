@@ -23,61 +23,10 @@ import numpy as np
 
 from .util import check_cancel, find_ffmpeg, log, progress, short_hash
 
-VERSION = "9"
+VERSION = "10"
 SAMPLE_FPS = 4
 MIN_COVERAGE = 0.45     # tỉ lệ nét của mặt nạ phải sáng trong khung để coi là khung đó đang có chữ
-_LAMA_SESS = None
-_LAMA_LOCK = __import__("threading").Lock()
-
-
-def _lama_model_path() -> Path:
-    from .util import ROOT
-    p = ROOT / "ai" / "models" / "lama_fp32.onnx"
-    if p.is_file():
-        return p
-    p.parent.mkdir(parents=True, exist_ok=True)
-    log("clean", "Đang tải model LaMa ONNX (~208 MB, chỉ tải một lần) ...")
-    from huggingface_hub import hf_hub_download
-    hf_hub_download(repo_id="Carve/LaMa-ONNX", filename="lama_fp32.onnx", local_dir=str(p.parent))
-    return p
-
-
-def _lama_session():
-    global _LAMA_SESS
-    with _LAMA_LOCK:
-        if _LAMA_SESS is not None:
-            return _LAMA_SESS
-        import sys
-        import onnxruntime as ort
-        # Thêm thư mục DLL CUDA/cuDNN/cuFFT trong .venv vào PATH để CUDAExecutionProvider nhận diện được trên Windows
-        if sys.platform == "win32":
-            nv_root = Path(sys.prefix) / "Lib" / "site-packages" / "nvidia"
-            if nv_root.is_dir():
-                bins = [str(d) for d in nv_root.glob("*/bin") if d.is_dir()]
-                if bins:
-                    os.environ["PATH"] = os.pathsep.join(bins) + os.pathsep + os.environ.get("PATH", "")
-                    for d in bins:
-                        try:
-                            os.add_dll_directory(d)
-                        except OSError:
-                            pass
-        if hasattr(ort, "preload_dlls"):
-            try:
-                ort.preload_dlls()
-            except Exception:
-                pass
-        model = _lama_model_path()
-        avail = ort.get_available_providers()
-        provs = [p for p in ("CUDAExecutionProvider", "DmlExecutionProvider", "CPUExecutionProvider") if p in avail]
-        if not provs:
-            provs = ["CPUExecutionProvider"]
-        opts = ort.SessionOptions()
-        opts.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
-        opts.log_severity_level = 3
-        _LAMA_SESS = ort.InferenceSession(str(model), sess_options=opts, providers=provs)
-        used = _LAMA_SESS.get_providers()
-        log("clean", f"Đã nạp LaMa ONNX ({used[0] if used else 'CPU'})")
-        return _LAMA_SESS
+PROPAINTER_BATCH = 40   # số khung mỗi đợt cho ProPainter (tối ưu cho GPU 4GB VRAM)
 
 
 def band_rect(meta: dict, box: list[float]) -> tuple[int, int, int, int]:
@@ -200,41 +149,6 @@ def inpaint_band(band, mask):
     return (band * (1.0 - a) + fill * a).astype(np.uint8)
 
 
-def inpaint_band_lama(band, mask):
-    """Vá vùng mask bằng LaMa ONNX (512x512) — giữ nguyên tỉ lệ khung hình bằng đệm viền reflect (không kéo giãn 10:1)."""
-    import cv2
-
-    sess = _lama_session()
-    h, w = band.shape[:2]
-    rgb = cv2.cvtColor(band, cv2.COLOR_BGR2RGB)
-    scale = min(1.0, 512.0 / max(w, h))
-    nw = max(1, int(round(w * scale)))
-    nh = max(1, int(round(h * scale)))
-    if scale < 1.0:
-        rgb_s = cv2.resize(rgb, (nw, nh), interpolation=cv2.INTER_AREA)
-        msk_s = (cv2.resize(mask, (nw, nh), interpolation=cv2.INTER_NEAREST) > 127).astype(np.float32)
-    else:
-        rgb_s = rgb
-        msk_s = (mask > 127).astype(np.float32)
-
-    pad_r = 512 - nw
-    pad_b = 512 - nh
-    rgb_p = cv2.copyMakeBorder(rgb_s, 0, pad_b, 0, pad_r, cv2.BORDER_REFLECT_101)
-    msk_p = cv2.copyMakeBorder(msk_s, 0, pad_b, 0, pad_r, cv2.BORDER_CONSTANT, value=0.0)
-
-    inp_img = np.transpose(rgb_p.astype(np.float32) / 255.0, (2, 0, 1))[None, ...]
-    inp_msk = msk_p[None, None, ...]
-    out = sess.run(None, {"image": inp_img, "mask": inp_msk})[0][0]
-    out_hwc = np.transpose(out, (1, 2, 0))
-    if out.max() <= 1.5:
-        out_hwc = out_hwc * 255.0
-    out_crop = np.clip(out_hwc[:nh, :nw], 0, 255).astype(np.uint8)
-    out_bgr = cv2.cvtColor(out_crop, cv2.COLOR_RGB2BGR)
-    fill = cv2.resize(out_bgr, (w, h), interpolation=cv2.INTER_CUBIC) if (nw != w or nh != h) else out_bgr
-    a = cv2.GaussianBlur(mask, (0, 0), 1.5).astype(np.float32)[..., None] / 255.0
-    return (band * (1.0 - a) + fill * a).astype(np.uint8)
-
-
 def clean_frame(im, box: list[float]):
     """Xóa sub gốc trên 1 ảnh (dùng cho ảnh bìa)."""
     h, w = im.shape[:2]
@@ -319,10 +233,10 @@ def patch_clean_band(job: Path, meta: dict, box: list[float], item: dict, mode: 
     ff, _ = find_ffmpeg()
     fps = _source_fps(job)
     size = cw * ch * 3
-    use_lama = mode == "lama"
-    paint_fn = inpaint_band_lama if use_lama else inpaint_band
-    if use_lama:
-        _lama_session()
+    use_pp = mode in ("propainter", "lama")
+    if use_pp:
+        from . import propainter
+        propainter.ensure_ready()
 
     t_start = max(0.0, float(item["start"]) - 0.1)
     t_end = float(item["end"]) + 0.1
@@ -338,6 +252,19 @@ def patch_clean_band(job: Path, meta: dict, box: list[float], item: dict, mode: 
         stdin=subprocess.PIPE, stderr=subprocess.DEVNULL,
     )
     n, patched = 0, 0
+    pp_frames: list[np.ndarray] = []
+    pp_masks: list[np.ndarray | None] = []
+
+    def _flush_pp() -> None:
+        if not pp_frames:
+            return
+        from . import propainter
+        cleaned = propainter.inpaint_clip(pp_frames, pp_masks)
+        for fr in cleaned:
+            enc.stdin.write(fr.tobytes())
+        pp_frames.clear()
+        pp_masks.clear()
+
     try:
         while True:
             buf = dec.stdout.read(size)
@@ -345,17 +272,33 @@ def patch_clean_band(job: Path, meta: dict, box: list[float], item: dict, mode: 
                 break
             t = n / fps
             n += 1
-            if t_start <= t <= t_end:
+            if use_pp:
                 band = np.frombuffer(buf, np.uint8).reshape(ch, cw, 3).copy()
-                enc.stdin.write(paint_fn(band, m_mask).tobytes())
+                if t_start <= t <= t_end:
+                    pp_frames.append(band)
+                    pp_masks.append(m_mask)
+                    patched += 1
+                    if len(pp_frames) >= PROPAINTER_BATCH:
+                        _flush_pp()
+                else:
+                    if pp_frames:
+                        _flush_pp()
+                    enc.stdin.write(buf)
+            elif t_start <= t <= t_end:
+                band = np.frombuffer(buf, np.uint8).reshape(ch, cw, 3).copy()
+                enc.stdin.write(inpaint_band(band, m_mask).tobytes())
                 patched += 1
             else:
                 enc.stdin.write(buf)
+        if use_pp:
+            _flush_pp()
+            from . import propainter
+            propainter.release()
         enc.stdin.close()
         if enc.wait() != 0:
             raise RuntimeError("ffmpeg không ghi được clean_band.mp4")
         tmp.replace(out)
-        mode_tag = "lama" if use_lama else "telea"
+        mode_tag = "propainter" if use_pp else "telea"
         box_round = [round(float(v), 4) for v in box]
         (job / "clean.meta.json").write_text(
             json.dumps({"box": box_round, "mode": mode_tag, "manual": manual_cleans_hash(job)}),
@@ -435,8 +378,8 @@ def clean_video(job: Path, meta: dict, box: list[float], events: list[dict], mod
 
     if not events:
         return None
-    use_lama = mode == "lama"
-    mode_tag = "lama" if use_lama else "telea"
+    use_pp = mode in ("propainter", "lama")
+    mode_tag = "propainter" if use_pp else "telea"
     box_round = [round(v, 4) for v in box]
     manual_items = load_manual_cleans(job)
     m_hash = manual_cleans_hash(job)
@@ -456,15 +399,16 @@ def clean_video(job: Path, meta: dict, box: list[float], events: list[dict], mod
         if (not cm and not m_hash) or (cm.get("box") == box_round and cm.get("mode") == mode_tag and cm.get("manual", "") == m_hash):
             log("clean", "Dùng lại dải sub đã xóa (không thay đổi vùng/chế độ)")
             return out
-    if use_lama:
-        _lama_session()
+    if use_pp:
+        from . import propainter
+        propainter.ensure_ready()
     ff, _ = find_ffmpeg()
     rect = band_rect(meta, box)
     cw, ch = rect[:2]
     size = cw * ch * 3
     total_s = float(meta.get("duration") or 1)
     fps = _source_fps(job)
-    log("clean", f"Xóa sub gốc ({'LaMa AI' if use_lama else 'Xóa sạch'}): {len(events)} câu, dải {cw}x{ch} ...")
+    log("clean", f"Xóa sub gốc ({'ProPainter Video AI' if use_pp else 'Xóa sạch'}): {len(events)} câu, dải {cw}x{ch} ...")
     masks = _build_masks(job, ff, rect, events, total_s)
     ok_events = [(e, m) for e, m in zip(events, masks) if m is not None]
     if not ok_events:
@@ -491,9 +435,10 @@ def clean_video(job: Path, meta: dict, box: list[float], events: list[dict], mod
                           bool(is_dark))
         return decoded[k]
 
-    workers = 1 if use_lama else max(2, min(6, (os.cpu_count() or 4) - 2))
-    paint_fn = inpaint_band_lama if use_lama else inpaint_band
+    workers = max(2, min(6, (os.cpu_count() or 4) - 2))
     pending: deque = deque()
+    pp_frames: list[np.ndarray] = []
+    pp_masks: list[np.ndarray | None] = []
     n, first, n_fixed, total_frames = 0, 0, 0, max(1, int(total_s * fps))
     margin = 1.0 / SAMPLE_FPS + 0.05     # sub có thể bắt đầu/kết thúc lệch tối đa 1 mẫu so với OCR
 
@@ -508,6 +453,19 @@ def clean_video(job: Path, meta: dict, box: list[float], events: list[dict], mod
             head = pending.popleft()
             data = head.result() if hasattr(head, "result") else head
             enc.stdin.write(data.tobytes())
+
+    def flush_pp() -> None:
+        if not pp_frames:
+            return
+        if any(m is not None for m in pp_masks):
+            from . import propainter
+            cleaned = propainter.inpaint_clip(pp_frames, pp_masks)
+        else:
+            cleaned = pp_frames
+        for fr in cleaned:
+            enc.stdin.write(fr.tobytes())
+        pp_frames.clear()
+        pp_masks.clear()
 
     try:
         with ThreadPoolExecutor(max_workers=workers) as ex:
@@ -547,15 +505,33 @@ def clean_video(job: Path, meta: dict, box: list[float], events: list[dict], mod
                     if ma <= t <= mb:
                         extra_mask = mm if extra_mask is None else cv2.bitwise_or(extra_mask, mm)
                 if best is None and extra_mask is None:
-                    pending.append(band)
+                    if use_pp:
+                        pp_frames.append(band.copy())
+                        pp_masks.append(None)
+                        if len(pp_frames) >= PROPAINTER_BATCH:
+                            flush_pp()
+                    else:
+                        pending.append(band)
                 else:
                     n_fixed += 1
                     use_mask = get_mask(best)[1] if best is not None else extra_mask
                     if best is not None and extra_mask is not None:
                         use_mask = cv2.bitwise_or(use_mask, extra_mask)
-                    pending.append(ex.submit(paint_fn, band, use_mask))
-                flush(workers * 2)
-            flush(0)
+                    if use_pp:
+                        pp_frames.append(band.copy())
+                        pp_masks.append(use_mask)
+                        if len(pp_frames) >= PROPAINTER_BATCH:
+                            flush_pp()
+                    else:
+                        pending.append(ex.submit(inpaint_band, band, use_mask))
+                if not use_pp:
+                    flush(workers * 2)
+            if use_pp:
+                flush_pp()
+                from . import propainter
+                propainter.release()
+            else:
+                flush(0)
         enc.stdin.close()
         if enc.wait() != 0:
             raise RuntimeError("ffmpeg không ghi được clean_band.mp4")

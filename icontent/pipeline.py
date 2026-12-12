@@ -110,16 +110,18 @@ def output_name(meta: dict, title_vi: str = "") -> str:
 
 
 def _clean_band(job: Path, cfg, meta: dict, box: list[float] | None, reuse_existing: bool = False) -> Path | None:
-    """Dải sub đã xóa chữ khi hardsub_mode=inpaint|lama. Thiếu OCR/không có câu nào -> None (render dùng cách làm mờ)."""
+    """Dải sub đã xóa chữ khi hardsub_mode=inpaint|propainter. Thiếu OCR/không có câu nào -> None (render dùng cách làm mờ)."""
     mode = cfg.edit.get("hardsub_mode")
-    if not box or mode not in ("inpaint", "lama"):
+    if mode == "lama":
+        mode = "propainter"
+    if not box or mode not in ("inpaint", "propainter"):
         return None
     out_band = job / "clean_band.mp4"
     if reuse_existing and out_band.exists():
         from .clean import manual_cleans_hash
         meta_file = job / "clean.meta.json"
         box_round = [round(float(v), 4) for v in box]
-        mode_tag = "lama" if mode == "lama" else "telea"
+        mode_tag = "propainter" if mode == "propainter" else "telea"
         m_hash = manual_cleans_hash(job)
         try:
             cm = json.loads(meta_file.read_text(encoding="utf-8")) if meta_file.is_file() else {}

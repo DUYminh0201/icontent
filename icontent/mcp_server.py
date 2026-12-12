@@ -119,7 +119,7 @@ def enqueue_video(
         sources: Danh sách link video hoặc đường dẫn file .mp4/.mkv... trên máy.
         project_id: ID của Project (lấy từ list_projects). Để trống nếu không gắn project.
         voice_mode: 'auto' (mỗi người một giọng), 'per_line', 'fixed', 'clone', hoặc 'off'.
-        hardsub_mode: 'lama' (Xóa AI), 'inpaint' (Xóa sạch), 'blur' (Làm mờ), 'band' (Dải tối), hoặc 'off' (Không xóa).
+        hardsub_mode: 'propainter' (Xóa video AI ProPainter), 'inpaint' (Xóa sạch), 'blur' (Làm mờ), 'band' (Dải tối), hoặc 'off' (Không xóa).
         target_lang: Mã ngôn ngữ đích ('vi', 'en', 'id', 'th'...).
         clean_only: True để chạy chế độ Không lồng tiếng (chỉ xóa sub, giữ âm thanh gốc).
     """

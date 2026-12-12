@@ -17,5 +17,6 @@ nvidia-cublas-cu12; sys_platform == "win32" or sys_platform == "linux"
 nvidia-cudnn-cu12>=9,<10; sys_platform == "win32" or sys_platform == "linux"
 # Tùy chọn:
 #   pip install "audio-separator[gpu]"       -> tách nhạc nền (nặng, kéo theo torch)
+#   pip install torch torchvision --index-url https://download.pytorch.org/whl/cu126 && pip install einops  -> Xóa video AI (ProPainter)
 pillow>=10          # ảnh bìa
 mcp>=1.2.0          # MCP server cho AI điều khiển iContent Studio

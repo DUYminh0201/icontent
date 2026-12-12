@@ -34,7 +34,7 @@ export const RECIPES = [
 
 function summaryOf(v) {
   const style = { classic: 'Cổ điển', cinema: 'Phim', box: 'Nền hộp', tiktok: 'TikTok', karaoke: 'Karaoke', pop: 'Pop' }[getPath(v, 'edit.sub_style')] || 'Cổ điển';
-  const mode = { inpaint: 'xóa sạch', lama: 'xóa AI (LaMa)', blur: 'làm mờ', band: 'dải tối' }[getPath(v, 'edit.hardsub_mode')] || 'xóa sạch';
+  const mode = { inpaint: 'xóa sạch', propainter: 'xóa video AI (ProPainter)', lama: 'xóa video AI (ProPainter)', blur: 'làm mờ', band: 'dải tối' }[getPath(v, 'edit.hardsub_mode')] || 'xóa sạch';
   const hs = getPath(v, 'edit.blur_hardsub');
   const tts = getPath(v, 'tts.enabled') === false ? 'Không lồng tiếng'
     : { auto: 'Mỗi người một giọng', per_line: 'Giọng theo từng câu', fixed: 'Một giọng cố định', clone: 'Bắt chước giọng gốc' }[getPath(v, 'tts.voice_mode')] || 'Giọng tự chọn';
@@ -470,7 +470,7 @@ export async function viewNew(main, alive) {
 
   // xóa sub gốc: chọn nhanh ngay tại ô dán link (đồng bộ với edit.blur_hardsub & edit.hardsub_mode)
   const HS_OPTS = [
-    ['lama', 'Xóa AI (LaMa)'],
+    ['propainter', 'Xóa video AI (ProPainter)'],
     ['inpaint', 'Xóa sạch'],
     ['blur', 'Làm mờ'],
     ['band', 'Dải tối'],
@@ -492,7 +492,10 @@ export async function viewNew(main, alive) {
   syncHsPick = () => {
     const b = getPath(vals, 'edit.blur_hardsub');
     if (b === false || b === 'false') hsSel.value = 'off';
-    else hsSel.value = getPath(vals, 'edit.hardsub_mode') || 'inpaint';
+    else {
+      const m = getPath(vals, 'edit.hardsub_mode') || 'inpaint';
+      hsSel.value = m === 'lama' ? 'propainter' : m;
+    }
   };
   syncHsPick();
   const hsPick = el('label', { class: 'lang-wrap' }, icon('scan'), el('span', { class: 'small muted', text: 'Xóa sub' }), hsSel);

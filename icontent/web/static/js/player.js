@@ -180,7 +180,7 @@ export function Player({ id, getMeta, getEff, getSegs, getBox, hasFile, onTime, 
     // dải đã xóa sub (chỉ ở chế độ xem trước)
     const hsMode = getPath(getEff(), 'edit.hardsub_mode');
     const box = getBox();
-    const useBand = m === 'preview' && hasFile('clean') && box && (hsMode === 'inpaint' || hsMode === 'lama');
+    const useBand = m === 'preview' && hasFile('clean') && box && (hsMode === 'inpaint' || hsMode === 'propainter' || hsMode === 'lama');
     band.hidden = !useBand;
     if (useBand) { band.src = url('clean_band.mp4', P.bust); P.bandBox = box; } else { band.removeAttribute('src'); P.bandBox = null; }
     // giọng lồng

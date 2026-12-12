@@ -82,7 +82,7 @@ export const FIELDS = {
       ['auto', 'Tự dò và xử lý'], ['true', 'Luôn xử lý vùng đã chọn'], ['false', 'Giữ nguyên, không xử lý'],
     ],
   },
-  'edit.hardsub_mode': { label: 'Cách xử lý', type: 'seg', fallback: 'inpaint', options: [['inpaint', 'Xóa sạch'], ['lama', 'Xóa AI (LaMa)'], ['blur', 'Làm mờ'], ['band', 'Dải tối']], showIf: hsOn },
+  'edit.hardsub_mode': { label: 'Cách xử lý', type: 'seg', fallback: 'inpaint', options: [['inpaint', 'Xóa sạch'], ['propainter', 'Xóa video AI (ProPainter)'], ['blur', 'Làm mờ'], ['band', 'Dải tối']], showIf: hsOn },
   'edit.aspect': { label: 'Khung hình', type: 'seg', fallback: 'keep', options: [['keep', 'Giữ nguyên'], ['9:16', '9:16'], ['16:9', '16:9'], ['1:1', '1:1']] },
   'edit.fit': { label: 'Khi đổi khung', type: 'seg', fallback: 'blur', options: [['blur', 'Nền mờ'], ['track', 'Theo mặt'], ['crop', 'Cắt cố định'], ['black', 'Viền đen']], showIf: (v) => (getPath(v, 'edit.aspect') || 'keep') !== 'keep' },
   'edit.focus_x': { label: 'Giữ phần nào của hình', type: 'range', min: 0, max: 1, step: 0.05, fallback: 0.5, fmt: (x) => (x < 0.45 ? 'Bên trái' : x > 0.55 ? 'Bên phải' : 'Giữa'), showIf: (v) => (getPath(v, 'edit.aspect') || 'keep') !== 'keep' && getPath(v, 'edit.fit') === 'crop' },
