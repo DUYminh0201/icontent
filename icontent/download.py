@@ -334,6 +334,18 @@ def download_douyin_snaptik(url: str, dst_mp4: Path, raw_text: str = "", proxy: 
     raise RuntimeError(f"SnapTik Douyin API không tải được {url}: {last_err}")
 
 
+def download_douyin(url: str, dst_mp4: Path, raw_text: str = "", proxy: str = "") -> dict:
+    """Tải video Douyin không cần cookie: ưu tiên DouyinVid API, dự phòng SnapTik Douyin API."""
+    last_err: Exception | None = None
+    for name, fn in (("DouyinVid", download_douyin_douyinvid), ("SnapTik Douyin", download_douyin_snaptik)):
+        try:
+            return fn(url, dst_mp4, raw_text=raw_text, proxy=proxy)
+        except Exception as dy_err:
+            last_err = dy_err
+            log("download", f"{name} API lỗi ({dy_err}), thử nguồn tiếp theo...")
+    raise RuntimeError(f"Không tải được video Douyin lúc này (link có thể đã bị xóa hoặc máy chủ tạm bận): {last_err}")
+
+
 def platform_of(url: str) -> str:
     host = (urlparse(url).hostname or "").lower()
     for name, hosts in PLATFORMS.items():
@@ -506,17 +518,7 @@ def _from_ytdlp(url: str, plat: str, work: Path, cfg, force: bool = False, raw_s
         if force:
             _clear(job)
         if not (job / "source.mp4").exists() or not (job / "meta.json").exists():
-            info = None
-            last_err: Exception | None = None
-            for name, fn in (("DouyinVid", download_douyin_douyinvid), ("SnapTik Douyin", download_douyin_snaptik)):
-                try:
-                    info = fn(url, job / "source.mp4", raw_text=raw_src, proxy=cfg.download.proxy or "")
-                    break
-                except Exception as dy_err:
-                    last_err = dy_err
-                    log("download", f"{name} API lỗi ({dy_err}), thử nguồn tiếp theo...")
-            if info is None:
-                raise RuntimeError(f"Không tải được video Douyin lúc này (link có thể đã bị xóa hoặc máy chủ tạm bận): {last_err}")
+            info = download_douyin(url, job / "source.mp4", raw_text=raw_src, proxy=cfg.download.proxy or "")
             _write_meta(job, {
                 "source": url,
                 "platform": "douyin",

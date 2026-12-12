@@ -33,7 +33,7 @@ from .download import (
     _sleep,
     _to_mp4,
     _ytdlp_opts,
-    download_douyin_snaptik,
+    download_douyin,
     is_youtube_shorts,
     normalize_url,
     platform_of,
@@ -139,11 +139,7 @@ class YouTubeDownloaderService:
 
         info: dict | None = None
         if plat == "douyin":
-            try:
-                info = download_douyin_snaptik(url, raw_video, raw_text=src, proxy=cfg.download.proxy or "")
-            except Exception as dy_err:
-                log("download", f"SnapTik Douyin API lỗi ({dy_err}), chuyển sang thử yt-dlp...")
-                info = None
+            info = download_douyin(url, raw_video, raw_text=src, proxy=cfg.download.proxy or "")
 
         if info is None:
             import yt_dlp
