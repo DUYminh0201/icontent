@@ -100,6 +100,99 @@ DOUYIN_SNAPTIK_MIRRORS = (
 )
 
 
+def download_douyin_douyinvid(url: str, dst_mp4: Path, raw_text: str = "", proxy: str = "") -> dict:
+    """Tải video Douyin không logo qua DouyinVid API (không cần cookie, vượt qua lỗi 403/a_bogus của yt-dlp)."""
+    m_id = re.search(r"/video/(\d+)", url)
+    vid = m_id.group(1) if m_id else short_hash(url)
+    share_title = extract_share_title(raw_text)
+
+    handlers: list = []
+    if proxy:
+        handlers.append(urllib.request.ProxyHandler({"http": proxy, "https": proxy}))
+    opener = urllib.request.build_opener(*handlers)
+
+    check_cancel()
+    req_api = urllib.request.Request(
+        "https://douyinvid.com/api/download",
+        data=json.dumps({"url": url}).encode("utf-8"),
+        headers={
+            "User-Agent": UA,
+            "Content-Type": "application/json",
+            "Origin": "https://douyinvid.com",
+            "Referer": "https://douyinvid.com/",
+        },
+    )
+    with opener.open(req_api, timeout=25) as r_api:
+        res = json.loads(r_api.read().decode("utf-8", errors="ignore"))
+
+    if not res.get("ok") or not isinstance(res.get("data"), dict):
+        raise RuntimeError(str(res.get("error") or res.get("message") or "DouyinVid không phân tích được video"))
+
+    data = res["data"]
+    dl = data.get("downloads") or {}
+    candidates = [str(dl[k]) for k in ("hd", "sd", "noWatermark", "video", "watermark") if dl.get(k)]
+    if not candidates:
+        raise RuntimeError("DouyinVid không trả về link MP4")
+
+    api_title = str(data.get("title") or "").strip()
+    if share_title and (not api_title or api_title.startswith("#")):
+        title = share_title
+    else:
+        title = api_title or share_title or f"douyin_{vid}"
+    author = data.get("author") or {}
+    uploader = str(author.get("nickname") or author.get("uniqueId") or "")
+
+    log("download", f"[douyin] Tải qua DouyinVid API: {title[:70]} ...")
+    emit("note", msg="Đang tải từ Douyin (0%)")
+
+    tmp_part = dst_mp4.with_suffix(".part.mp4")
+    last_err: Exception | None = None
+    for dl_url in candidates:
+        check_cancel()
+        try:
+            req_dl = urllib.request.Request(dl_url, headers={"User-Agent": UA})
+            with opener.open(req_dl, timeout=60) as r_dl:
+                ctype = (r_dl.headers.get("Content-Type") or "").lower()
+                if "text/html" in ctype:
+                    raise RuntimeError(f"CDN trả về HTML ({ctype})")
+                clen = int(r_dl.headers.get("Content-Length") or 0)
+                downloaded = 0
+                last_pct = -1
+                with open(tmp_part, "wb") as fp:
+                    while True:
+                        check_cancel()
+                        chunk = r_dl.read(256 * 1024)
+                        if not chunk:
+                            break
+                        fp.write(chunk)
+                        downloaded += len(chunk)
+                        if clen > 0:
+                            frac = max(0.0, min(1.0, downloaded / clen))
+                            progress("download", frac)
+                            pct = int(frac * 100)
+                            if pct != last_pct and (pct % 5 == 0 or pct == 100):
+                                last_pct = pct
+                                emit("note", msg=f"Đang tải từ Douyin ({pct}%)")
+
+            if tmp_part.exists() and tmp_part.stat().st_size > 10_000:
+                _to_mp4(tmp_part, dst_mp4)
+                tmp_part.unlink(missing_ok=True)
+                progress("download", 1.0)
+                return {
+                    "id": str(data.get("id") or vid),
+                    "title": title,
+                    "description": api_title or title,
+                    "uploader": uploader,
+                    "thumbnail": str(data.get("cover") or ""),
+                }
+        except Exception as dl_e:
+            last_err = dl_e
+            tmp_part.unlink(missing_ok=True)
+            continue
+
+    raise RuntimeError(f"DouyinVid API không tải được {url}: {last_err}")
+
+
 def download_douyin_snaptik(url: str, dst_mp4: Path, raw_text: str = "", proxy: str = "") -> dict:
     """Tải video Douyin không logo theo cơ chế SnapTik Douyin / UnduhTikTok (mx-downloader API).
     Hoạt động độc lập không cần cookie của người dùng và vượt qua lỗi chặn chữ ký a_bogus của yt-dlp."""
@@ -413,8 +506,14 @@ def _from_ytdlp(url: str, plat: str, work: Path, cfg, force: bool = False, raw_s
         if force:
             _clear(job)
         if not (job / "source.mp4").exists() or not (job / "meta.json").exists():
-            try:
-                info = download_douyin_snaptik(url, job / "source.mp4", raw_text=raw_src, proxy=cfg.download.proxy or "")
+            info = None
+            for name, fn in (("DouyinVid", download_douyin_douyinvid), ("SnapTik Douyin", download_douyin_snaptik)):
+                try:
+                    info = fn(url, job / "source.mp4", raw_text=raw_src, proxy=cfg.download.proxy or "")
+                    break
+                except Exception as dy_err:
+                    log("download", f"{name} API lỗi ({dy_err}), thử nguồn tiếp theo...")
+            if info is not None:
                 _write_meta(job, {
                     "source": url,
                     "platform": "douyin",
@@ -425,8 +524,6 @@ def _from_ytdlp(url: str, plat: str, work: Path, cfg, force: bool = False, raw_s
                     "is_shorts": False,
                 })
                 return job
-            except Exception as dy_err:
-                log("download", f"SnapTik Douyin API lỗi ({dy_err}), chuyển sang thử yt-dlp...")
 
     import yt_dlp
     from yt_dlp.utils import DownloadError
