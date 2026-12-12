@@ -351,7 +351,7 @@ export async function viewDiscover(main, alive) {
       el('div', { class: 'modal-body dc-topic-body' },
         el('div', { class: 'dc-topic-word' }, el('span', { class: 'dc-zh', text: t.word }), copyBtn(t.word, 'Chép từ khóa'), t.url ? el('a', { class: 'btn btn-xs', href: t.url, target: '_blank', rel: 'noreferrer' }, 'Trang đề tài', icon('external')) : null),
         el('h4', { text: 'Tìm video về đề tài này' }),
-        el('p', { class: 'muted small', text: 'Mở nền tảng để duyệt, chép link video ưng ý rồi dán vào ô dưới. Douyin cần cookie mới tải được (xem Cài đặt).' }),
+        el('p', { class: 'muted small', text: 'Mở nền tảng để duyệt, chép link video ưng ý rồi dán vào ô dưới.' }),
         linksBox, LinkBox(() => m.close()),
         el('h4', { text: 'Có sẵn trong kho video' }), results),
     ], { cls: 'modal-wide', onClose: () => cleanupCards(results) });

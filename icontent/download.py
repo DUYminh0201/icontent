@@ -507,23 +507,26 @@ def _from_ytdlp(url: str, plat: str, work: Path, cfg, force: bool = False, raw_s
             _clear(job)
         if not (job / "source.mp4").exists() or not (job / "meta.json").exists():
             info = None
+            last_err: Exception | None = None
             for name, fn in (("DouyinVid", download_douyin_douyinvid), ("SnapTik Douyin", download_douyin_snaptik)):
                 try:
                     info = fn(url, job / "source.mp4", raw_text=raw_src, proxy=cfg.download.proxy or "")
                     break
                 except Exception as dy_err:
+                    last_err = dy_err
                     log("download", f"{name} API lỗi ({dy_err}), thử nguồn tiếp theo...")
-            if info is not None:
-                _write_meta(job, {
-                    "source": url,
-                    "platform": "douyin",
-                    "id": vid,
-                    "title": info.get("title") or "",
-                    "description": (info.get("description") or "")[:1000],
-                    "uploader": info.get("uploader") or "",
-                    "is_shorts": False,
-                })
-                return job
+            if info is None:
+                raise RuntimeError(f"Không tải được video Douyin lúc này (link có thể đã bị xóa hoặc máy chủ tạm bận): {last_err}")
+            _write_meta(job, {
+                "source": url,
+                "platform": "douyin",
+                "id": vid,
+                "title": info.get("title") or "",
+                "description": (info.get("description") or "")[:1000],
+                "uploader": info.get("uploader") or "",
+                "is_shorts": False,
+            })
+        return job
 
     import yt_dlp
     from yt_dlp.utils import DownloadError
@@ -604,11 +607,6 @@ def _extract(yt_dlp, DownloadError, url: str, plat: str, opts: dict) -> dict:
                 continue
             if not isinstance(e, DownloadError):
                 raise RuntimeError(f"yt-dlp không tải được {url}: {msg}") from e
-            if plat == "douyin" and "cookies" in msg.lower():
-                lead = ("Douyin không nhận cookie đã nạp (cookie cũ, hoặc xuất lúc trang chưa tải xong). " if opts.get("cookiefile")
-                        else "Douyin yêu cầu cookie của trình duyệt. ")
-                raise RuntimeError(lead + "Trong Studio: bấm Thêm cookie Douyin ở thẻ lỗi. Dòng lệnh: --cookies cookies.txt\n"
-                                   f"Chi tiết: {msg}") from e
             if plat == "youtube" and attempt < 2 and not opts.get("cookiefile") and "extractor_args" not in opts:
                 # Thử lại với player_client ios/web nếu YouTube chặn mặc định
                 opts.setdefault("extractor_args", {})["youtube"] = {"player_client": ["ios", "web"]}

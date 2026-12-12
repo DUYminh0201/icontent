@@ -27,7 +27,6 @@ COOKIE_DIR = ROOT / "cookies"
 SITES = {
     # key: cookie mà trang tự đặt khi mở bằng trình duyệt thật; thiếu nó thì gần như chắc chắn xuất nhầm hoặc trang chưa tải xong
     "youtube": {"name": "YouTube", "domain": "youtube.com", "home": "https://www.youtube.com/", "key": "VISITOR_INFO1_LIVE"},
-    "douyin": {"name": "Douyin", "domain": "douyin.com", "home": "https://www.douyin.com/", "key": "s_v_web_id"},
     "bilibili": {"name": "Bilibili", "domain": "bilibili.com", "home": "https://www.bilibili.com/", "key": "buvid3"},
     "kuaishou": {"name": "Kuaishou", "domain": "kuaishou.com", "home": "https://www.kuaishou.com/", "key": "did"},
     "xiaohongshu": {"name": "Xiaohongshu", "domain": "xiaohongshu.com", "home": "https://www.xiaohongshu.com/explore", "key": "a1"},
@@ -268,7 +267,7 @@ def _rules():
         (r"Không dịch được bằng|Google đang tạm chặn máy này|Dịch offline chưa chạy được|Chưa tải Dịch offline", _translate_failed),
         (r"Chưa có key tạo ảnh nào|Chưa tải Vẽ ảnh offline", _image_none),
         (r"Chưa tải Giọng đọc nhiều thứ tiếng|Bộ đọc nhiều thứ tiếng (không khởi động|khởi động quá lâu)", _voices_pack),
-        (r"(?i)douyin.*cookie|fresh cookies", _douyin_cookie),
+        (r"(?i)Không tải được video Douyin|DouyinVid API|SnapTik Douyin API", _douyin_api_fail),
         (r"(?i)external data path|escapes model directory", lambda c: {
             "code": "model_symlink", "title": "Bộ giọng đọc cần sửa lại cách lưu file",
             "why": "Windows trên máy này lưu file mô hình dạng lối tắt (symlink), bản ONNX Runtime mới không chịu đọc kiểu đó. "
@@ -404,20 +403,13 @@ def _voices_pack(c: dict) -> dict:
         "actions": [{"id": "ai_pack", "label": "Tải giọng nhiều thứ tiếng", "pack": "voices", "primary": True}, A_RETRY]}
 
 
-def _douyin_cookie(c: dict) -> dict:
-    if c.get("has_cookie"):
-        return {
-            "code": "douyin_cookie_old", "title": "Cookie Douyin đã cũ, cần xuất lại",
-            "why": "Douyin đổi cookie định kỳ. Cookie đã nạp không còn dùng được (hoặc được xuất khi trang chưa tải xong).",
-            "steps": ["Mở douyin.com trên trình duyệt, chờ trang hiện video và lướt qua 1–2 video.",
-                      "Bấm Thêm cookie Douyin, làm lại bước xuất và kéo file mới vào.", "Xong bấm Thử lại."],
-            "actions": [{"id": "cookies", "label": "Thêm cookie Douyin", "primary": True, "site": "douyin"}, A_RETRY]}
+def _douyin_api_fail(c: dict) -> dict:
     return {
-        "code": "douyin_cookie", "title": "Douyin cần cookie của trình duyệt",
-        "why": "Douyin chỉ cho tải khi có cookie, là mẩu dữ liệu trình duyệt tự lưu lúc bạn mở douyin.com. "
-               "Không cần đăng nhập, làm một lần dùng được nhiều ngày.",
-        "steps": ["Bấm Thêm cookie Douyin và làm theo 4 bước (khoảng 2 phút).", "Xong bấm Thử lại."],
-        "actions": [{"id": "cookies", "label": "Thêm cookie Douyin", "primary": True, "site": "douyin"}, A_RETRY]}
+        "code": "douyin_api_fail", "title": "Chưa tải được video Douyin lúc này",
+        "why": "Link video có thể đã bị xóa/đặt riêng tư, hoặc máy chủ tải Douyin đang tạm bận.",
+        "steps": ["Kiểm tra lại link xem video còn xem được trên Douyin không.",
+                  "Chờ vài giây rồi bấm Thử lại."],
+        "actions": [dict(A_RETRY, primary=True)]}
 
 
 def diagnose(text: str, src: str = "", stage: str | None = None) -> dict | None:

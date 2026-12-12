@@ -5,9 +5,9 @@ import {
 } from './core.js';
 import { openAiPack } from './localai.js';
 
-const SITE_NAMES = { douyin: 'Douyin', bilibili: 'Bilibili', kuaishou: 'Kuaishou', xiaohongshu: 'Xiaohongshu' };
-const SITE_HOME = { douyin: 'https://www.douyin.com/', bilibili: 'https://www.bilibili.com/', kuaishou: 'https://www.kuaishou.com/', xiaohongshu: 'https://www.xiaohongshu.com/explore' };
-const SITE_FILE = { douyin: 'www.douyin.com_cookies.txt', bilibili: 'www.bilibili.com_cookies.txt', kuaishou: 'www.kuaishou.com_cookies.txt', xiaohongshu: 'www.xiaohongshu.com_cookies.txt' };
+const SITE_NAMES = { bilibili: 'Bilibili', kuaishou: 'Kuaishou', xiaohongshu: 'Xiaohongshu' };
+const SITE_HOME = { bilibili: 'https://www.bilibili.com/', kuaishou: 'https://www.kuaishou.com/', xiaohongshu: 'https://www.xiaohongshu.com/explore' };
+const SITE_FILE = { bilibili: 'www.bilibili.com_cookies.txt', kuaishou: 'www.kuaishou.com_cookies.txt', xiaohongshu: 'www.xiaohongshu.com_cookies.txt' };
 const EXT = {
   chrome: 'https://chromewebstore.google.com/detail/get-cookiestxt-locally/cclelndahbckbenkjhflpdbgdldlbecc',
   firefox: 'https://addons.mozilla.org/firefox/addon/get-cookies-txt-locally/',
@@ -76,7 +76,7 @@ export async function runAction(a, ctx = {}) {
       }
       return undefined;
     case 'cookies':
-      return cookieWizard(a.site || 'douyin', { url: it && it.src, onDone: it ? () => (ctx.retry ? ctx.retry() : retryItem(it)) : null });
+      return cookieWizard(a.site || 'bilibili', { url: it && it.src, onDone: it ? () => (ctx.retry ? ctx.retry() : retryItem(it)) : null });
     case 'repair_models': {
       const r = await api('POST', '/api/fixes/repair-models');
       toast(r.message + (it ? '. Bấm Thử lại.' : '. Làm lại thao tác vừa lỗi.'), 'success', { timeout: 7000 });
@@ -162,7 +162,7 @@ errorHooks.push(async (msg, opts) => {
 
 // ------------------------------------------------------------------ nạp cookie
 /** Hướng dẫn từng bước xuất cookie từ trình duyệt rồi kéo thả vào. opts: {url: link vừa lỗi để thử ngay, onDone} */
-export function cookieWizard(site = 'douyin', opts = {}) {
+export function cookieWizard(site = 'bilibili', opts = {}) {
   const name = SITE_NAMES[site] || site;
   let m;
   let saved = false;
@@ -253,11 +253,11 @@ export async function cookiePanel() {
   async function paint() {
     let sites = {};
     try { sites = (await api('GET', '/api/fixes/cookies')).sites || {}; } catch (_) { sites = {}; }
-    list.replaceChildren(...['douyin', 'bilibili'].map((k) => {
+    list.replaceChildren(...['bilibili'].map((k) => {
       const s = sites[k] || {};
       return el('div', { class: 'ck-row' },
         el('div', { class: 'ck-name' }, el('b', { text: SITE_NAMES[k] }),
-          el('div', { class: 'dim small', text: k === 'douyin' ? 'Bắt buộc để tải video Douyin' : 'Không bắt buộc. Thử khi Bilibili hay chặn (lỗi 403, 503)' })),
+          el('div', { class: 'dim small', text: 'Không bắt buộc. Thử khi Bilibili hay chặn (lỗi 403, 503)' })),
         s.has ? el('span', { class: 'pill ok', text: `Đã nạp ${fmtAgo(s.saved * 1000)}` }) : el('span', { class: 'pill', text: 'Chưa có' }),
         el('button', { class: 'btn btn-sm', onclick: () => { const w = cookieWizard(k); const close = w.close; w.close = (r) => { close(r); paint(); }; } }, icon('key'), s.has ? 'Nạp lại' : 'Nạp cookie'));
     }));

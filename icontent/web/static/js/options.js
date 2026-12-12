@@ -115,7 +115,7 @@ export const FIELDS = {
   'audio.loudnorm': { label: 'Chuẩn hóa âm lượng cho mạng xã hội', type: 'toggle', fallback: true },
 
   'asr.model': { label: 'Model nhận dạng (Whisper)', type: 'select', fallback: 'large-v3-turbo', hint: 'Model chưa có sẽ được tải ở lần chạy đầu', options: [['large-v3-turbo', 'large-v3-turbo: nhanh, 1,6 GB (khuyên dùng)'], ['large-v3', 'large-v3: kỹ hơn chút, 3 GB'], ['medium', 'medium: 1,5 GB'], ['small', 'small: rất nhanh, 0,5 GB']] },
-  'download.cookies_file': { label: 'File cookies.txt (YouTube / Douyin)', type: 'text', placeholder: 'cookies.txt' },
+  'download.cookies_file': { label: 'File cookies.txt (YouTube / Bilibili)', type: 'text', placeholder: 'cookies.txt' },
   'download.cookies_from_browser': { label: 'Hoặc đọc cookie từ trình duyệt', type: 'select', fallback: '', options: [['', 'Không'], ['firefox', 'Firefox'], ['chrome', 'Chrome'], ['edge', 'Edge']] },
   'download.proxy': { label: 'Proxy', type: 'text', placeholder: 'http://127.0.0.1:7890' },
 
